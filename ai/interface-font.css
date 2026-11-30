@@ -1,0 +1,56 @@
+.interface-font-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  line-height: 1.4;
+}
+.interface-font-settings output:not(:empty) { flex-basis: 100%; }
+.interface-font-settings :is(select,button) { font: inherit; }
+[data-interface-font] body { font-family: "Imported Interface Font", system-ui, sans-serif; }
+[data-interface-font] :is(button,input,select,textarea) { font-family: "Imported Interface Font", system-ui, sans-serif; }
+[data-interface-vellum] body { font-synthesis: none; }
+[data-interface-mono] :is(code,pre,kbd,samp) { font-family: "Imported Interface Mono", monospace; }
+.interface-font-popover {
+  position: fixed;
+  z-index: 90;
+  inset: max(5px, env(safe-area-inset-top)) max(5px, env(safe-area-inset-right)) auto auto;
+  max-width: calc(100vw - 12px);
+  font: 12px/1.4 system-ui, sans-serif;
+  color: #fff;
+}
+.interface-font-popover summary {
+  width: fit-content;
+  margin-left: auto;
+  cursor: pointer;
+  padding: 4px 7px;
+  border: 1px solid #ffffff66;
+  border-radius: 5px;
+  background: #1b2631;
+}
+.interface-font-popover > div {
+  margin-top: 4px;
+  padding: 8px;
+  border: 1px solid #ffffff66;
+  border-radius: 5px;
+  background: #1b2631;
+}
+
+
+:root:not([data-original-interface-font]) {
+  --font-sans: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  --font-serif: var(--font-sans);
+}
+:root:not([data-original-interface-font]) body { font-family: var(--font-sans); }
+:root[data-interface-font] {
+  --font-sans: "Imported Interface Font", system-ui, sans-serif;
+  --font-serif: "Imported Interface Font", system-ui, sans-serif;
+}
+
+[data-interface-font] textarea.art-md { font-family: ui-monospace, monospace; }
+[data-interface-mono] :is(#codeArea,textarea.art-md,.tool-out) {
+  font-family: "Imported Interface Mono", ui-monospace, monospace;
+}
+.page-font-settings { margin: 10px 0 14px; }
+.page-font-settings summary { cursor: pointer; }
+.page-font-settings .interface-font-settings { margin-top: 8px; }

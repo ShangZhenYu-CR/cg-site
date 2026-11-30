@@ -5,7 +5,7 @@
 
 import { mountDocEditor, markdownEntities, documentMarkdown, documentPayloads, renderDocumentContent } from './doc-editor.js?v=20261123notion2';
 import { exportDocument } from './doc-export.js?v=20261123notion2';
-const APP_BUILD = '2026-11-26 标注列表';
+const APP_BUILD = '2026-11-30 字体设置';
 const DEFAULT_BACKEND = 'https://ai.coldrain-aichat.com';
 
 /* ---------------- 图标（Lucide，ISC） ---------------- */
@@ -2477,7 +2477,9 @@ function mountPane(key) {
         });
         row2.append(b);
       }
-      pane.append(h, p, row, h2, row2);
+      const fontSettings = el('div', 'set-row');
+      pane.append(h, p, row, h2, row2, fontSettings);
+      mountInterfaceFontSettings(fontSettings);
     }
     return;
   }
