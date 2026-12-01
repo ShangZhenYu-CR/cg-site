@@ -5,7 +5,7 @@
 
 import { mountDocEditor, markdownEntities, documentMarkdown, documentPayloads, renderDocumentContent } from './doc-editor.js?v=20261123notion2';
 import { exportDocument } from './doc-export.js?v=20261123notion2';
-const APP_BUILD = '2026-11-26 标注列表';
+const APP_BUILD = '2026-12-01 图片复制下载';
 const DEFAULT_BACKEND = 'https://ai.coldrain-aichat.com';
 
 /* ---------------- 图标（Lucide，ISC） ---------------- */
@@ -3013,9 +3013,8 @@ function bubble(m, idx) {
     cpImg.addEventListener('click', async (e) => {
       e.stopPropagation();
       try {
-        const msg = await copyImage(u);
+        await copyImage(u);
         setBtnLabel(cpImg, '已复制');
-        if (msg) flashHint(msg);
       } catch { setBtnLabel(cpImg, '失败'); flashHint('复制失败，可右键另存'); }
       setTimeout(() => { setBtnLabel(cpImg, '复制'); }, 1500);
     });
@@ -3180,9 +3179,10 @@ function fileNameFrom(u, mime) {
 }
 
 async function fetchImageBlob(u) {
-  // /oss/ 走同源代理，避免 OSS 跨域导致 fetch 失败（<img> 不受此限，下载/复制会）
-  const target = u.startsWith('/oss/') ? base() + '/oss/raw/' + u.slice('/oss/'.length) : fileUrl(u);
-  const r = await fetch(target, { credentials: 'omit' });
+  const url = new URL(fileUrl(u), location.href);
+  const privateFile = url.origin === new URL(base(), location.href).origin && /^\/(oss|files)\//.test(url.pathname);
+  const path = url.pathname.replace(/^\/oss\/(?!raw\/)/, '/oss/raw/') + url.search;
+  const r = privateFile ? await api(path, { timeout: 60000 }) : await fetch(url, { credentials: 'omit' });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return await r.blob();
 }
@@ -3199,20 +3199,20 @@ async function downloadImage(u) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-/** 复制图片到剪贴板；动图浏览器不接受，退回复制链接 */
 async function copyImage(u) {
-  const blob = await fetchImageBlob(u);
-  if (blob.type === 'image/gif') {
-    await navigator.clipboard.writeText(new URL(fileUrl(u), location.href).href);
-    return '动图无法进剪贴板，已复制图片链接';
-  }
-  try {
-    await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]);
-    return '';
-  } catch {
-    await navigator.clipboard.writeText(new URL(fileUrl(u), location.href).href);
-    return '此浏览器不支持复制图片，已复制链接';
-  }
+  const png = fetchImageBlob(u).then(async blob => {
+    if (blob.type === 'image/png') return blob;
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext('2d').drawImage(bitmap, 0, 0);
+    bitmap.close();
+    return new Promise((resolve, reject) => canvas.toBlob(
+      image => image ? resolve(image) : reject(new Error('图片转换失败')), 'image/png'
+    ));
+  });
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
 }
 
 let lightboxUrl = '';
@@ -3268,7 +3268,7 @@ $('#lbDownload').addEventListener('click', async () => {
 $('#lbCopy').addEventListener('click', async () => {
   if (!lightboxUrl) return;
   const b = $('#lbCopy');
-  try { const msg = await copyImage(lightboxUrl); b.textContent = '已复制'; if (msg) flashHint(msg); }
+  try { await copyImage(lightboxUrl); b.textContent = '已复制'; }
   catch { b.textContent = '失败'; }
   setTimeout(() => { b.textContent = '复制'; }, 1500);
 });
