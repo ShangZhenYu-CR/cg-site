@@ -5,7 +5,7 @@
 
 import { mountDocEditor, markdownEntities, documentMarkdown, documentPayloads, renderDocumentContent } from './doc-editor.js?v=20261123notion2';
 import { exportDocument } from './doc-export.js?v=20261123notion2';
-const APP_BUILD = '2026-12-02 Gemini生图写词';
+const APP_BUILD = '2026-12-02 Gemini4双模型';
 const DEFAULT_BACKEND = 'https://ai.coldrain-aichat.com';
 
 /* ---------------- 图标（Lucide，ISC） ---------------- */
@@ -47,14 +47,12 @@ function decorateIcons() {
   }
 })();
 const DEFAULT_GEMINI_MODELS = [
-  'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash',
-  'gemini-3.1-pro-preview', 'gemini-4-carbon', 'gemini-4-argon',
-  'gemini-3.7-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite',
+  'gemini-4-neon', 'gemini-4-hydrogen',
 ];
 const RECOMMENDED = [
   'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6.1-terra', 'gpt-6-luna',
   'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna',
-  'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash',
+  'gemini-4-neon', 'gemini-4-hydrogen',
 ];
 const DEFAULT_MODEL = 'gpt-6.1-terra';
 const DEFAULT_MODELS = RECOMMENDED.slice();
@@ -3631,7 +3629,10 @@ function updateCtx() {
 let modelPinned = false;   // 会话指定的模型，不要被列表自动纠正掉
 
 function visibleModels() {
-  const all = LS.models.filter((m) => !DEAD_MODEL_RE.test(String(m)));
+  const allowedGems = LS.geminiModels;
+  const all = LS.models
+    .filter((m) => !DEAD_MODEL_RE.test(String(m)))
+    .filter((m) => !isGeminiModel(m) || allowedGems.includes(m));
   return canAstra() ? all : all.filter(m => !/astra/i.test(m));
 }
 
@@ -3677,7 +3678,7 @@ let showRetired = false;   // 已淘汰模型默认折叠
 const HOME_MODEL_RE = [
   /gpt-6\.1-sol/i, /gpt-6-astra/i, /gpt-6\.1-terra/i, /gpt-6-luna/i,
   /gpt-5\.6-sol/i,
-  /^gemini-4-neon$/i, /^gemini-3\.8-flash$/i,
+  /^gemini-4-neon$/i, /^gemini-4-hydrogen$/i,
 ];
 /** 明确用不上的（搜索/嵌入/语音/审核类），直接不显示 */
 const DEAD_MODEL_RE = /search-api|embedding|whisper|tts|transcribe|moderation|dall-e|realtime|image-1|^o[13](-|$)/i;
@@ -8319,6 +8320,10 @@ async function verify() {
       dot.className = 'dot ok';
       if (Array.isArray(j.geminiModels) && j.geminiModels.length) {
         LS.geminiModels = j.geminiModels;
+        const d = LS.draw;
+        if (d.promptModel && isGeminiModel(d.promptModel) && !j.geminiModels.includes(d.promptModel)) {
+          LS.draw = Object.assign({}, d, { promptModel: '' });
+        }
       }
       if (typeof j.drawPromptModel === 'string' && j.drawPromptModel.trim()) {
         LS.defaultPromptModel = j.drawPromptModel.trim();
@@ -8333,7 +8338,7 @@ async function verify() {
         }
         if (chatty.length > 5) { LS.models = chatty; renderModels(); }
         else if (Array.isArray(j.geminiModels) && j.geminiModels.length) {
-          const cur = LS.models.slice();
+          const cur = LS.models.filter((m) => !isGeminiModel(m));
           for (const gm of j.geminiModels) if (!cur.includes(gm)) cur.push(gm);
           LS.models = cur;
           renderModels();
