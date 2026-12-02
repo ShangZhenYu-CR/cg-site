@@ -5,7 +5,7 @@
 
 import { mountDocEditor, markdownEntities, documentMarkdown, documentPayloads, renderDocumentContent } from './doc-editor.js?v=20261123notion2';
 import { exportDocument } from './doc-export.js?v=20261123notion2';
-const APP_BUILD = '2026-12-01 图片复制下载';
+const APP_BUILD = '2026-12-02 Gemini生图写词';
 const DEFAULT_BACKEND = 'https://ai.coldrain-aichat.com';
 
 /* ---------------- 图标（Lucide，ISC） ---------------- */
@@ -46,21 +46,42 @@ function decorateIcons() {
     localStorage.setItem('ai.effort', 'medium');
   }
 })();
+const DEFAULT_GEMINI_MODELS = [
+  'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash',
+  'gemini-3.1-pro-preview', 'gemini-4-carbon', 'gemini-4-argon',
+  'gemini-3.7-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite',
+];
 const RECOMMENDED = [
   'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6.1-terra', 'gpt-6-luna',
   'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna',
+  'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash',
 ];
 const DEFAULT_MODEL = 'gpt-6.1-terra';
 const DEFAULT_MODELS = RECOMMENDED.slice();
 
+function isGeminiModel(id) {
+  return /^gemini-/i.test(String(id || '').trim());
+}
+
 function labelOf(id) {
-  return String(id).replace(/^gpt-/, 'GPT-')
+  const s = String(id || '');
+  if (/^gemini-/i.test(s)) {
+    return 'Gemini ' + s.replace(/^gemini-/i, '').replace(/-preview$/i, '').split('-')
+      .map((w) => (/^\d/.test(w) ? w : (w.charAt(0).toUpperCase() + w.slice(1)))).join(' ');
+  }
+  return s.replace(/^gpt-/, 'GPT-')
     .replace(/-sol$/, ' Sol').replace(/-terra$/, ' Terra').replace(/-luna$/, ' Luna')
     .replace(/-astra$/, ' Astra').replace(/-pro$/, ' Pro');
 }
 
+function shortPromptLabel(id) {
+  if (id === 'chat') return '跟随对话';
+  return labelOf(id).replace(/^Gemini\s+/i, '');
+}
+
 const EFFORT_ORDER = ['minimal', 'low', 'medium', 'high', 'max'];
 const EFFORT_CAP = [
+  { test: /^gemini-/i, max: 'high' },
   { test: /sol/i, max: 'medium' },
   { test: /terra/i, max: 'high' },
   { test: /luna/i, max: 'max' },
@@ -93,6 +114,13 @@ const LS = {
     return raw ? raw.split(',').map(s => s.trim()).filter(Boolean) : DEFAULT_MODELS.slice();
   },
   set models(v) { v && v.length ? localStorage.setItem('ai.models', v.join(',')) : localStorage.removeItem('ai.models'); },
+  get geminiModels() {
+    const raw = localStorage.getItem('ai.geminiModels');
+    return raw ? raw.split(',').map(s => s.trim()).filter(Boolean) : DEFAULT_GEMINI_MODELS.slice();
+  },
+  set geminiModels(v) { v && v.length ? localStorage.setItem('ai.geminiModels', v.join(',')) : localStorage.removeItem('ai.geminiModels'); },
+  get defaultPromptModel() { return localStorage.getItem('ai.drawPromptDefault') || 'gemini-4-neon'; },
+  set defaultPromptModel(v) { v ? localStorage.setItem('ai.drawPromptDefault', v) : localStorage.removeItem('ai.drawPromptDefault'); },
   get model() { return localStorage.getItem('ai.model') || DEFAULT_MODEL; },
   set model(v) { localStorage.setItem('ai.model', v); },
   get effort() { return localStorage.getItem('ai.effort') || 'medium'; },
@@ -111,6 +139,7 @@ const LS = {
   set fidelity(v) { v ? localStorage.setItem('ai.fidelity', '1') : localStorage.removeItem('ai.fidelity'); },
   get draw() {
     const def = {
+      promptModel: '',
       model: 'gpt-image-2.6-sunburst', size: '1024x1024', quality: 'auto', bg: '',
       format: 'png', compression: 100, n: 1, moderation: 'auto', frames: 8, dur: 150,
       custom: '', complexity: '',
@@ -3625,6 +3654,12 @@ function updateComposerMeta() {
 /** 模型的一句话定位（对应 Claude 菜单里的第二行说明） */
 function modelMeta(id) {
   const m = String(id || '');
+  if (/^gemini-4-neon$/i.test(m)) return { badge: 'Gemini', desc: '旗舰推理与生图写词，细节与参考图理解最强' };
+  if (/^gemini-4-hydrogen$/i.test(m)) return { badge: 'Gemini', desc: '均衡快速，适合对话与写提示词' };
+  if (/^gemini-3\.8-flash$/i.test(m)) return { badge: 'Gemini', desc: '极速响应，适合日常对话与快速出图' };
+  if (/^gemini-3\.1-pro/i.test(m)) return { badge: 'Gemini', desc: '长文与多图理解稳定' };
+  if (/^gemini-.*lite/i.test(m)) return { badge: 'Gemini', desc: '超轻极速，适合简单任务' };
+  if (/^gemini-/i.test(m)) return { badge: 'Gemini', desc: 'Google AI Studio 模型，画图自动调 image2.6' };
   if (/astra/i.test(m)) return { badge: canAstra() ? (LS.role === 'astra' ? 'Astra 专属' : (LS.role === 'admin' ? '管理员' : '成员')) : '受限', desc: '最强推理，适合复杂任务' };
   // 5.6 Sol 单独给详细说明（其余 Sol 用一句话）
   if (/gpt-5\.6-sol/i.test(m)) return { badge: '', desc: '比 6.1 Sol 回复更详细' };
@@ -3642,6 +3677,7 @@ let showRetired = false;   // 已淘汰模型默认折叠
 const HOME_MODEL_RE = [
   /gpt-6\.1-sol/i, /gpt-6-astra/i, /gpt-6\.1-terra/i, /gpt-6-luna/i,
   /gpt-5\.6-sol/i,
+  /^gemini-4-neon$/i, /^gemini-3\.8-flash$/i,
 ];
 /** 明确用不上的（搜索/嵌入/语音/审核类），直接不显示 */
 const DEAD_MODEL_RE = /search-api|embedding|whisper|tts|transcribe|moderation|dall-e|realtime|image-1|^o[13](-|$)/i;
@@ -3690,17 +3726,23 @@ function activeModels() {
 /** 「更多模型」的飞出面板：全部模型 + 已淘汰（折叠） */
 const is56 = (id) => /5\.6/i.test(String(id));
 const is6x = (id) => /^gpt-6/i.test(String(id));
+const isGem = (id) => isGeminiModel(id);
 
 function renderAllModels() {
   const box = $('#allModelList');
   if (!box) return;
   box.textContent = '';
   const list = visibleModels();
+  const gem = list.filter(isGem);
   const five6 = list.filter((m) => is56(m) && /(sol|terra|luna)/i.test(m)).sort((a, b) => modelRank(a) - modelRank(b));
   const six = list.filter((m) => is6x(m) && !is56(m));
-  const legacy = list.filter((m) => !five6.includes(m) && !six.includes(m));
+  const legacy = list.filter((m) => !five6.includes(m) && !six.includes(m) && !gem.includes(m));
 
   box.append(el('div', 'mp-sect', '更多模型'));
+  if (gem.length) {
+    box.append(el('div', 'mp-sect sub', 'Google Gemini 系列'));
+    for (const id of gem) box.append(modelRow(id, false));
+  }
   if (six.length) {
     box.append(el('div', 'mp-sect sub', 'GPT-6 / 6.1 系列'));
     for (const id of six) box.append(modelRow(id, false));
@@ -3731,8 +3773,14 @@ function renderModels() {
   const active = activeModels();
   const current = active.length ? active : list;
 
-  // 首页菜单列出常用模型；「更多模型」里放剩下的
-  for (const id of current) box.append(modelRow(id, !isActiveModel(id)));
+  // 首页菜单列出常用模型（GPT 与 Gemini 分组）；「更多模型」里放剩下的
+  const gptHome = current.filter((id) => !isGem(id));
+  const gemHome = current.filter(isGem);
+  for (const id of gptHome) box.append(modelRow(id, !isActiveModel(id)));
+  if (gemHome.length) {
+    if (gptHome.length) box.append(el('div', 'mp-sect sub', 'Google Gemini'));
+    for (const id of gemHome) box.append(modelRow(id, false));
+  }
   if (!modelPinned && !list.includes(LS.model) && list.length) LS.model = current[0] || list[0];
 
   $('#modelName').textContent = labelOf(LS.model);
@@ -3988,9 +4036,17 @@ async function sendChat(text, opts = {}) {
       })
     : undefined;
 
+  const drawPromptModel = effectiveDrawPromptModel(LS.draw);
+  const drawEngineShort = String((imageOpts && imageOpts.model) || LS.draw.model || 'gpt-image-2.6-sunburst')
+    .replace(/^gpt-image-/, 'image');
+  const promptTag = drawPromptModel === 'chat'
+    ? (labelOf(model) + ' 写词')
+    : (labelOf(drawPromptModel) + ' 写词');
+
   const wantN = drawMode && !gifAsk ? drawN : 1;
   reply.meta = drawMode
-    ? ('画图 · ' + (imgs.length ? '参考 ' + imgs.length + ' 张图' : (refImages.length ? '参考上文图' : '无参考图'))
+    ? ((gifAsk ? '动图' : '画图') + ' · ' + promptTag + ' → ' + drawEngineShort + ' · '
+        + (imgs.length ? '参考 ' + imgs.length + ' 张图' : (refImages.length ? '参考上文图' : '无参考图'))
         + (wantN > 1 ? ' · 要 ' + wantN + ' 张' : ''))
     : labelOf(model) + ' · ' + (wantsImage ? '图像' : (EFFORT_LABEL[effort] || effort));
 
@@ -4077,7 +4133,7 @@ function hideThinking() {
         // 出图工具常开：模型自己判断要不要画
         imageTool: true,
         ...(drawMode
-          ? { imageMode: true, imageOpts: io, imageCount: wantN }
+          ? { imageMode: true, imageOpts: io, imageCount: wantN, promptModel: drawPromptModel }
           : { effort }),
         codeMode: state.codeMode || !!cv.artifact,
         workMode: !!state.workMode,
@@ -4122,6 +4178,7 @@ function hideThinking() {
                 reply.tools = o.tools.map((t) => ({ name: t.name, args: t.args, result: t.result }));
               }
               if (Array.isArray(o.images) && o.images.length) reply.images = o.images.slice(0, 8);
+              if (Array.isArray(o.imgPrompts) && o.imgPrompts.length) reply.imgPrompts = o.imgPrompts.slice(0, 10);
             }
           } catch (e) {}
           if (['succeeded', 'failed', 'cancelled', 'interrupted'].includes(st)) break;
@@ -4320,11 +4377,25 @@ function hideThinking() {
       }
       const r2 = await api('/draw', {
         method: 'POST', timeout: 300000, signal: sig,
-        body: { prompt: text, image: imgs[0], size: LS.draw.size, quality: LS.draw.quality, format: LS.draw.format === 'gif' ? 'png' : LS.draw.format, n: Math.max(countImages(text), LS.draw.n || 1), compression: LS.draw.compression },
+        body: {
+          prompt: text, image: imgs[0], images: imgs.length ? imgs : undefined,
+          model: LS.draw.model || undefined,
+          promptModel: drawPromptModel,
+          rewritePrompt: drawPromptModel !== 'chat',
+          size: LS.draw.size, quality: LS.draw.quality,
+          format: LS.draw.format === 'gif' ? 'png' : LS.draw.format,
+          n: Math.max(countImages(text), LS.draw.n || 1),
+          compression: LS.draw.compression,
+        },
       });
       const d2 = await r2.json().catch(() => ({}));
       const u = (d2.urls || [])[0];
-      if (u) { reply.images = [u]; reply.meta = '画图 · 回退生成'; return true; }
+      if (u) {
+        reply.images = d2.urls.slice(0, 10);
+        if (d2.usedPrompt) reply.imgPrompts = [d2.usedPrompt];
+        reply.meta = '画图 · ' + promptTag + ' → ' + drawEngineShort + ' · 回退生成';
+        return true;
+      }
       return false;
     } catch { return false; }
   };
@@ -4360,11 +4431,11 @@ function hideThinking() {
     if (!(reply.images || []).length) await fallbackImage();
 
     // 结束后一次性渲染 Markdown（流式期间只有纯文本）
-    if (reply.images && reply.images.length > 1) reply.meta = '画图 · ' + reply.images.length + ' 张';
+    if (reply.images && reply.images.length > 1) reply.meta = (drawMode ? ('画图 · ' + promptTag + ' → ' + drawEngineShort) : labelOf(model)) + ' · ' + reply.images.length + ' 张';
     if (gifAsk && reply.images && reply.images.length) {
       const fr = (imageOpts && imageOpts.frame_count) || gifFrames;
       const sz = String((imageOpts && imageOpts.size) || gifSizeForFrames(fr)).replace('x', '×');
-      reply.meta = 'GIF · ' + fr + ' 帧 · ' + sz + (reply.images.length > 1 ? ' · ' + reply.images.length + ' 张' : '');
+      reply.meta = 'GIF · ' + promptTag + ' → ' + drawEngineShort + ' · ' + fr + ' 帧 · ' + sz + (reply.images.length > 1 ? ' · ' + reply.images.length + ' 张' : '');
     }
     const parsed = extractFiles(reply.text || '');
     if (parsed.files.length) {
@@ -5572,10 +5643,21 @@ const DRAW_GROUPS = [
   { key: 'format', label: '格式', opts: [['png', 'png'], ['webp', 'webp'], ['jpeg', 'jpeg'], ['svg', 'svg']] },
 ];
 
+/** 当前生效的画图写词模型（空串 = 服务端默认 Gemini，'chat' = 跟随当前对话模型） */
+function effectiveDrawPromptModel(d) {
+  const pm = String((d && d.promptModel) || '').trim();
+  if (pm === 'chat') return 'chat';
+  if (isGeminiModel(pm)) return pm;
+  return LS.defaultPromptModel || LS.geminiModels[0] || 'gemini-4-neon';
+}
+
 /** 当前参数的一句话摘要 + 费用提示（面板底部显示） */
 function drawSummary(d) {
   const isGif = d.format === 'gif';
   const parts = [];
+  const pm = effectiveDrawPromptModel(d);
+  parts.push('写词 ' + (pm === 'chat' ? ('跟随对话（' + labelOf(LS.model) + '）') : labelOf(pm)));
+  parts.push('生图 ' + String(d.model || 'gpt-image-2.6-sunburst').replace(/^gpt-image-/, 'image'));
   if (isGif) {
     const frames = Math.max(2, Math.min(16, Number(d.frames) || 8));
     const side = (parseSize(d.size) || { w: 720 }).w || 720;
@@ -5604,6 +5686,17 @@ function renderDrawPanel() {
   const body = $('#drawPopBody');
   if (!body) return;
   body.textContent = '';
+
+  // 顶部快捷切换写提示词模型（默认 Gemini，一键可切回原 GPT 对话模型）
+  const curPm = effectiveDrawPromptModel(LS.draw);
+  const gemPool = LS.geminiModels.length ? LS.geminiModels : DEFAULT_GEMINI_MODELS;
+  const quickGems = gemPool.slice(0, 3);
+  if (isGeminiModel(curPm) && !quickGems.includes(curPm)) quickGems.splice(2, 1, curPm);
+  const pmItems = [
+    ...quickGems.map((id) => ({ value: id, label: shortPromptLabel(id) })),
+    { value: 'chat', label: '原模型(GPT)' },
+  ];
+  body.append(segRow('写词', pmItems, curPm, (v) => applyDraw({ promptModel: v }, 'promptModel')));
 
   if (state.gifMode) {
     // ---- 动图面板：只放动图参数 ----
@@ -5813,8 +5906,34 @@ function syncQualityOptions(model) {
   }
 }
 
+function populatePromptModelSelect(selected) {
+  const sel = $('#drawPromptModel');
+  if (!sel) return;
+  const gems = LS.geminiModels.length ? LS.geminiModels : DEFAULT_GEMINI_MODELS;
+  const defName = labelOf(LS.defaultPromptModel || gems[0] || 'gemini-4-neon');
+  sel.textContent = '';
+  const defOpt = el('option', null, '默认 Gemini（' + defName + '）');
+  defOpt.value = '';
+  sel.append(defOpt);
+  for (const id of gems) {
+    const o = el('option', null, labelOf(id));
+    o.value = id;
+    sel.append(o);
+  }
+  if (selected && isGeminiModel(selected) && !gems.includes(selected)) {
+    const o = el('option', null, labelOf(selected));
+    o.value = selected;
+    sel.append(o);
+  }
+  const chatOpt = el('option', null, '跟随当前对话模型（原 GPT 路径）');
+  chatOpt.value = 'chat';
+  sel.append(chatOpt);
+  sel.value = selected || '';
+}
+
 function readDrawForm() {
   return {
+    promptModel: ($('#drawPromptModel') && $('#drawPromptModel').value) || '',
     model: $('#drawModel').value,
     size: $('#drawSize').value,
     custom: $('#drawCustomSize').value.trim(),
@@ -5831,6 +5950,7 @@ function readDrawForm() {
 }
 
 function writeDrawForm(s) {
+  if ($('#drawPromptModel')) $('#drawPromptModel').value = s.promptModel || '';
   $('#drawSize').value = s.size;
   $('#drawCustomSize').value = s.custom || '';
   $('#drawCustomSizeWrap').hidden = s.size !== 'custom';
@@ -5854,6 +5974,7 @@ function onDrawField(key) {
 /* 画图设置 */
 function openDrawDialog() {
   const d = LS.draw;
+  populatePromptModelSelect(d.promptModel || '');
   $('#drawModel').value = d.model;
   $('#drawBg').value = d.bg || '';
   $('#drawModeration').value = d.moderation || 'auto';
@@ -5867,19 +5988,21 @@ function openDrawDialog() {
     for (let i = 2; i <= 16; i++) { const o = el('option', null, String(i)); o.value = String(i); f.append(o); }
   }
   $('#gifDur').value = String(d.dur);
-  writeDrawForm(Object.assign({ n: 1, frames: 8, format: 'png', quality: 'auto', complexity: '', size: '1024x1024', custom: '' }, d));
+  writeDrawForm(Object.assign({ promptModel: '', n: 1, frames: 8, format: 'png', quality: 'auto', complexity: '', size: '1024x1024', custom: '' }, d));
   syncQualityOptions(d.model);
   updateDrawHints();
   $('#dlgDraw').hidden = false;
 }
 
 const DRAW_FIELD_KEYS = {
+  '#drawPromptModel': 'promptModel',
   '#drawModel': 'model', '#drawSize': 'size', '#drawCustomSize': 'size', '#drawN': 'n',
   '#drawFormat': 'format', '#drawQuality': 'quality', '#drawComplexity': 'complexity',
   '#drawBg': 'bg', '#gifFrames': 'frames', '#gifDur': 'dur',
 };
 Object.entries(DRAW_FIELD_KEYS).forEach(([sel, key]) => {
-  $(sel).addEventListener('change', () => onDrawField(key));
+  const n = $(sel);
+  if (n) n.addEventListener('change', () => onDrawField(key));
 });
 ['#drawCustomSize', '#drawN'].forEach((sel) => {
   $(sel).addEventListener('input', () => onDrawField(DRAW_FIELD_KEYS[sel]));
@@ -6214,7 +6337,7 @@ $('#titleBtn').addEventListener('dblclick', async () => {
 });
 
 $('#newChat').addEventListener('click', async () => {
-  if (!isActiveModel(LS.model)) {
+  if (!isActiveModel(LS.model) && !isGeminiModel(LS.model)) {
     const act = visibleModels().filter(isActiveModel);
     const terra = act.find((m) => /terra/i.test(m));
     if (act.length) { LS.model = terra || act[0]; modelPinned = false; persistSettings(); }
@@ -8194,12 +8317,27 @@ async function verify() {
     const j = await r.json().catch(() => ({}));
     if (r.ok && j.ok) {
       dot.className = 'dot ok';
+      if (Array.isArray(j.geminiModels) && j.geminiModels.length) {
+        LS.geminiModels = j.geminiModels;
+      }
+      if (typeof j.drawPromptModel === 'string' && j.drawPromptModel.trim()) {
+        LS.defaultPromptModel = j.drawPromptModel.trim();
+      }
       if (Array.isArray(j.models) && j.models.length) {
         const chatty = j.models
           .filter(id => !/image|dall-e|tts|whisper|embed|moderation|audio|realtime|transcribe|sora|codex-mini|omni-/i.test(id))
           .filter(id => !/^(chat-latest|chatgpt-image-latest)$/i.test(id))
           .filter(id => !/-\d{4}-\d{2}-\d{2}$/.test(id));
+        if (Array.isArray(j.geminiModels)) {
+          for (const gm of j.geminiModels) if (!chatty.includes(gm)) chatty.push(gm);
+        }
         if (chatty.length > 5) { LS.models = chatty; renderModels(); }
+        else if (Array.isArray(j.geminiModels) && j.geminiModels.length) {
+          const cur = LS.models.slice();
+          for (const gm of j.geminiModels) if (!cur.includes(gm)) cur.push(gm);
+          LS.models = cur;
+          renderModels();
+        }
       }
     } else if (r.status === 401) { logout(); }
     else dot.className = 'dot bad';

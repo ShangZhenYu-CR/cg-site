@@ -614,15 +614,37 @@ export function mountSpaces(ctx) {
     if (!providersP) {
       providersP = api('/ai/providers').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((j) => {
         const fb = [{ id: 'openai', name: 'OpenAI', available: true }];
-        providersCache = j && (Array.isArray(j.image) || Array.isArray(j.text))
-          ? { image: Array.isArray(j.image) && j.image.length ? j.image : fb, text: Array.isArray(j.text) && j.text.length ? j.text : fb }
-          : { image: fb, text: fb, fallback: true };
+        providersCache = j && (Array.isArray(j.image) || Array.isArray(j.text) || Array.isArray(j.prompt))
+          ? {
+              image: Array.isArray(j.image) && j.image.length ? j.image : fb,
+              text: Array.isArray(j.text) && j.text.length ? j.text : fb,
+              prompt: Array.isArray(j.prompt) && j.prompt.length ? j.prompt : fb,
+            }
+          : { image: fb, text: fb, prompt: fb, fallback: true };
         return providersCache;
       });
     }
     return providersP;
   }
-  const providerName = (kind, id) => { const list = (providersCache && providersCache[kind]) || []; const f = list.find((x) => x.id === id); return f ? f.name : (id === 'openai' || !id ? 'OpenAI' : id); };
+  const providerName = (kind, id) => { const list = (providersCache && providersCache[kind]) || []; const f = list.find((x) => x.id === id); return f ? f.name : (id === 'gemini' ? 'Google Gemini' : (id === 'openai' || !id ? 'OpenAI' : id)); };
+  const formatCanvasModel = (id) => {
+    const s = String(id || '').trim();
+    if (!s) return '';
+    if (/^gemini-/i.test(s)) {
+      return 'Gemini ' + s.replace(/^gemini-/i, '').replace(/-preview$/i, '').split('-')
+        .map((w) => (/^\d/.test(w) ? w : (w.charAt(0).toUpperCase() + w.slice(1)))).join(' ');
+    }
+    if (/^gpt-/i.test(s) && !/^gpt-image-/i.test(s)) {
+      return s.replace(/^gpt-/i, 'GPT-').replace(/-sol$/i, ' Sol').replace(/-terra$/i, ' Terra').replace(/-luna$/i, ' Luna').replace(/-astra$/i, ' Astra');
+    }
+    return s;
+  };
+  const defaultPromptPick = () => {
+    const list = (providersCache && providersCache.prompt) || [];
+    const def = list.find((x) => x.default && x.available !== false) || list.find((x) => x.available !== false) || list[0];
+    if (!def) return { provider: 'openai', model: '' };
+    return { provider: def.id, model: def.defaultModel || (def.models && def.models[0]) || '' };
+  };
   const cvAlias = new Map();
   const cvViews = new Map();
   const cvHist = new Map();
@@ -1084,11 +1106,15 @@ export function mountSpaces(ctx) {
       const head = el('div', 'an-head');
       const ic = el('span', 'an-ic'); ic.innerHTML = AI_ICON[kind];
       const title = el('span', 'an-title');
-      const prov = el('button', 'an-chip an-ui an-prov'); prov.type = 'button'; prov.title = '选择 AI 服务';
+      const prov = el('button', 'an-chip an-ui an-prov'); prov.type = 'button'; prov.title = kind === 'image' ? '选择生图引擎' : '选择 AI 模型';
       const toggle = el('button', 'an-chip an-ui an-toggle');
       toggle.type = 'button';
       head.append(ic, title, el('span', 'an-gap'), toggle);
       const settings = el('div', 'an-settings an-ui');
+      if (kind === 'image') {
+        const pm = el('button', 'an-chip an-ui an-prompt-model'); pm.type = 'button'; pm.title = '选择写提示词的模型（默认 Gemini）';
+        settings.append(pm);
+      }
       settings.append(prov);
       if (kind === 'image') { const sz = el('button', 'an-chip an-ui an-size'); sz.type = 'button'; sz.title = '图片尺寸'; settings.append(sz); }
       const run = el('button', 'an-run an-ui'); run.type = 'button';
@@ -1141,6 +1167,29 @@ export function mountSpaces(ctx) {
         point=null;
       });
       on(ta, 'pointerdown', ev => { ev.stopPropagation(); if (ta.readOnly) startEdit(keyOf(e)); });
+      const pmBtn = settings.querySelector('.an-prompt-model');
+      if (pmBtn) pmBtn.addEventListener('click', async (ev) => {
+        ev.stopPropagation();
+        const pv = await loadProviders();
+        const cur = byKey(card.dataset.key); if (!cur) return;
+        const list = pv.prompt || [];
+        const def = defaultPromptPick();
+        const curProv = cur.payload.promptProvider || def.provider;
+        const curModel = cur.payload.promptModel || def.model;
+        popMenu(pmBtn, list.flatMap((x) => (x.models && x.models.length ? x.models : ['']).map((model) => ({
+          label: formatCanvasModel(model) || x.name,
+          sub: x.name + (x.default && model === (x.defaultModel || (x.models && x.models[0])) ? ' · 默认' : ''),
+          on: x.id === curProv && (!model || model === curModel),
+          onClick: () => {
+            if (x.available === false) { flashHint(x.name + ' 还没接入'); return; }
+            const s0 = snap();
+            cur.payload = { ...cur.payload, promptProvider: x.id, promptModel: model };
+            pushUndo(s0);
+            renderAiNode(cur);
+            scheduleSave();
+          },
+        }))));
+      });
       prov.addEventListener('click', async (ev) => {
         ev.stopPropagation();
         const pv = await loadProviders();
@@ -1148,7 +1197,7 @@ export function mountSpaces(ctx) {
         const list = pv[kind] || [];
         const now = cur.payload.provider || (list.find((x) => x.default) || list[0] || {}).id || 'openai';
         popMenu(prov, list.flatMap(x => (x.models?.length ? x.models : ['']).map(model => ({
-          label: model || x.name, sub: x.available === false ? '即将接入' : x.name,
+          label: formatCanvasModel(model) || x.name, sub: x.available === false ? '即将接入' : x.name,
           on: x.id === now && (cur.payload.model || x.models?.[0] || '') === model,
           onClick: () => { if (x.available === false) { flashHint(x.name + ' 还没接入'); return; } const s0 = snap(); cur.payload = { ...cur.payload, provider: x.id, model }; pushUndo(s0); renderAiNode(cur); scheduleSave(); },
         }))));
@@ -1182,7 +1231,14 @@ export function mountSpaces(ctx) {
       toggle.setAttribute('aria-expanded', String(!has || !!card._controlsOpen));
       card.querySelector('.an-controls').hidden = has && !card._controlsOpen;
       card.querySelector('.an-title').textContent = has && p.text ? p.text.split('\n')[0].slice(0,32) : aiTitle(p, ins);
-      card.querySelector('.an-prov').textContent = (p.model || providerName(kind, p.provider)) + ' ▾';
+      const pm = card.querySelector('.an-prompt-model');
+      if (pm) {
+        const def = defaultPromptPick();
+        const pmModel = p.promptModel || def.model;
+        const pmProv = p.promptProvider || def.provider;
+        pm.textContent = '写词: ' + (formatCanvasModel(pmModel) || providerName('prompt', pmProv)) + ' ▾';
+      }
+      card.querySelector('.an-prov').textContent = (formatCanvasModel(p.model) || providerName(kind, p.provider)) + ' ▾';
       const sz = card.querySelector('.an-size');
       if (sz) sz.textContent = ((SIZES.find((x) => x[0] === (p.size || '1024x1024')) || SIZES[0])[1]) + ' ▾';
       const run = card.querySelector('.an-run');
@@ -1260,7 +1316,12 @@ export function mountSpaces(ctx) {
           rp.addEventListener('click', () => replaceSource(k, src.from));
           acts.append(rp);
         }
-        if (p.ranAt) acts.append(el('span', 'an-meta', providerName(kind, p.provider) + (p.model ? ' · ' + p.model : '')));
+        if (p.ranAt) {
+          const metaParts = [];
+          if (kind === 'image' && p.promptModel) metaParts.push(formatCanvasModel(p.promptModel) + ' 写词');
+          metaParts.push(providerName(kind, p.provider) + (p.model ? ' · ' + formatCanvasModel(p.model) : ''));
+          acts.append(el('span', 'an-meta', metaParts.join(' → ')));
+        }
       }
     }
     async function generationHistory(e) {
@@ -1312,7 +1373,8 @@ export function mountSpaces(ctx) {
           } else panel.append(el('div','an-otext',item.text || ''));
           stage.append(panel);
           const record=el('section','gh-record');
-          record.append(el('strong',null,(compare ? (n?'右图 · ':'左图 · ') : '')+(item.actor || '发起人未记录')+(item.at ? ' · '+new Date(item.at).toLocaleString() : '')));
+          const modelNote = item.promptModel ? (' · ' + formatCanvasModel(item.promptModel) + ' 写词 → ' + (formatCanvasModel(item.model) || '')) : (item.model ? ' · ' + formatCanvasModel(item.model) : '');
+          record.append(el('strong',null,(compare ? (n?'右图 · ':'左图 · ') : '')+(item.actor || '发起人未记录')+(item.at ? ' · '+new Date(item.at).toLocaleString() : '')+modelNote));
           const prompt=el('details'), summary=el('summary',null,'实际提示词');
           prompt.append(summary,el('pre',null,item.usedPrompt || '这次没有留下提示词')); record.append(prompt);
           if (item.references?.length) {
@@ -1426,7 +1488,14 @@ export function mountSpaces(ctx) {
         ins = nodeInputs(e);
         const r = await api('/spaces/' + encodeURIComponent(sid) + '/resources/' + encodeURIComponent(rid) + '/generate', {
           method: 'POST', timeout: 240000,
-          body: { nodeId: e.id, kind, mode: p.mode || 'gen', instruction, inputs: ins.map((i) => (i.type === 'text' ? { type: 'text', text: String(i.text).slice(0, 8000) } : { type: 'image', url: i.url, purpose:e.payload.refPurposes?.[i.from] || '' })), provider: p.provider || 'openai', model: p.model || undefined, size: kind === 'image' ? (p.size || '1024x1024') : undefined },
+          body: {
+            nodeId: e.id, kind, mode: p.mode || 'gen', instruction,
+            inputs: ins.map((i) => (i.type === 'text' ? { type: 'text', text: String(i.text).slice(0, 8000) } : { type: 'image', url: i.url, purpose:e.payload.refPurposes?.[i.from] || '' })),
+            provider: p.provider || 'openai', model: p.model || undefined,
+            promptProvider: kind === 'image' ? (p.promptProvider || undefined) : undefined,
+            promptModel: kind === 'image' ? (p.promptModel || undefined) : undefined,
+            size: kind === 'image' ? (p.size || '1024x1024') : undefined,
+          },
         });
         j = await r.json().catch(() => ({}));
         if (r.status === 404 || r.status === 405) err = '后端还没有画布生成接口，等后端上线后就能用';
@@ -1442,7 +1511,15 @@ export function mountSpaces(ctx) {
       if (!cur) return;
       if (err) { st.errors.set(kk, err); renderAiNode(cur); return; }
       const s0 = snap();
-      const np = { ...cur.payload, usedPrompt: String(j.usedPrompt || '').slice(0, 8000), provider: j.provider || cur.payload.provider || 'openai', model: String(j.model || '').slice(0, 80), ranAt: Date.now() };
+      const np = {
+        ...cur.payload,
+        usedPrompt: String(j.usedPrompt || '').slice(0, 8000),
+        provider: j.provider || cur.payload.provider || 'openai',
+        model: String(j.model || '').slice(0, 80),
+        ...(j.promptProvider ? { promptProvider: String(j.promptProvider).slice(0, 40) } : {}),
+        ...(j.promptModel ? { promptModel: String(j.promptModel).slice(0, 80) } : {}),
+        ranAt: Date.now(),
+      };
       if (kind === 'image') np.url = String(j.url); else np.output = String(j.text || '').slice(0, 20000);
       cur.payload = np;
       pushUndo(s0);

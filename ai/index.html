@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="dark">
 <title>毛豆 · 大肥鱼的小站</title>
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="style.css?v=20261126a3">
+<link rel="stylesheet" href="style.css?v=20261202-gemini-prompt">
 <link rel="stylesheet" href="doc-editor.css?v=20261123notion2">
 <link rel="stylesheet" href="doc-layout.css?v=20261123notion2">
 <link rel="stylesheet" href="space-doc.css?v=20261123notion2">
@@ -250,7 +250,7 @@
       <div class="pop draw-pop" id="drawPop" hidden>
         <div class="seg seg-mode" id="drawModeSeg"></div>
         <div id="drawPopBody"></div>
-        <button type="button" class="draw-more" id="barMore">更多参数（模型 / 审核 / GIF）…</button>
+        <button type="button" class="draw-more" id="barMore">更多参数（写词 / 生图 / 审核 / GIF）…</button>
       </div> </div>
       <div class="suggests" id="suggests" hidden></div>
       <form class="composer" id="composer">
@@ -651,9 +651,16 @@
 <div class="overlay" id="dlgDraw" hidden>
   <div class="card wide">
     <h2>画图设置</h2>
-    <p>开「画图」后生效；输入框挂着图就变成改图。以下参数都会原样传给接口。</p>
+    <p>开「画图」后生效；默认由 Gemini 写提示词、image2.6 生图，也可切回原对话模型。输入框挂着图就变成改图。</p>
 
-    <label class="field">模型
+    <div class="two">
+      <label class="field">写提示词模型（默认 Gemini）
+        <select id="drawPromptModel">
+          <option value="">默认 Gemini（跟随服务端）</option>
+          <option value="chat">跟随当前对话模型（原 GPT 路径）</option>
+        </select>
+      </label>
+      <label class="field">生图模型（image2.6 等）
       <select id="drawModel">
         <option value="gpt-image-2.6-sunburst">gpt-image-2.6-sunburst（默认）</option>
         <option value="gpt-image-2.6-flare">gpt-image-2.6-flare</option>
@@ -663,6 +670,7 @@
         <option value="gpt-image-1.5">gpt-image-1.5</option>
       </select>
     </label>
+    </div>
 
     <div class="two">
       <label class="field">尺寸（16 的倍数，单张 ≤8,294,400 像素）
@@ -840,6 +848,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261201-image-actions" type="module"></script>
+<script src="app.js?v=20261202-gemini-prompt" type="module"></script>
 </body>
 </html>
