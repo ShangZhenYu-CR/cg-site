@@ -5,7 +5,7 @@
 
 import { mountDocEditor, markdownEntities, documentMarkdown, documentPayloads, renderDocumentContent } from './doc-editor.js?v=20261208-fix1';
 import { exportDocument } from './doc-export.js?v=20261208-fix1';
-const APP_BUILD = '2026-12-08-3 首页居中与产物预览修复';
+const APP_BUILD = '2026-12-08-4 首页产物间距微调';
 const DEFAULT_BACKEND = 'https://ai.coldrain-aichat.com';
 
 /* ---------------- 图标（Lucide，ISC） ---------------- */

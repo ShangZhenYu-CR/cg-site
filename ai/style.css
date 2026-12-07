@@ -535,6 +535,7 @@ body:not(.noside) #sideToggle{display:none}
 /* ---------- 首页：欢迎语 + 输入框一体居中 ---------- */
 .empty.with-composer{margin:0 auto;padding:0 24px 48px;display:flex;flex-direction:column;align-items:center}
 .empty.with-composer .home-hero{width:100%;min-height:calc(100dvh - 88px);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px 0 28px}
+.empty.with-composer:has(#recentArt:not([hidden])) .home-hero{min-height:0;justify-content:flex-start;padding:clamp(44px,23vh,250px) 0 36px}
 .empty.with-composer #composerBlock{width:100%;max-width:720px;margin-top:20px}
 .empty.with-composer .composer{width:100%}
 .empty.with-composer .composer-meta{width:100%}
@@ -548,7 +549,7 @@ button,.nav-row,.kid,.proj,.chips button{transition:background var(--dur-fast) v
 /* ---------- 首页：额度药丸 / 最近产物 ---------- */
 .plan-pill{display:inline-flex;align-items:center;gap:8px;margin:0 auto 20px;padding:6px 14px;border-radius:999px;background:var(--panel2);color:var(--dim);font-size:13px;cursor:pointer;border:1px solid transparent}
 .plan-pill:hover{border-color:var(--line);color:var(--text)}
-.recent-art{margin:12px auto 0;padding-top:24px;border-top:1px solid var(--line);width:100%;max-width:780px;text-align:left}
+.recent-art{margin:8px auto 0;padding-top:20px;border-top:1px solid var(--line);width:100%;max-width:760px;text-align:left}
 .ra-head{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--faint);margin-bottom:12px}
 .ra-head button{font-size:13px;color:var(--faint);padding:2px 6px;border-radius:6px}
 .ra-head button:hover{color:var(--text);background:var(--panel2)}
