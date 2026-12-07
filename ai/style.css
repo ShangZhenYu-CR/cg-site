@@ -533,8 +533,9 @@ body:not(.noside) #sideToggle{display:none}
 .greet .mark{color:var(--brand);display:inline-flex;align-items:center;transform:translateY(-2px)}
 .greet .mark-svg{width:40px;height:40px;display:block}
 /* ---------- 首页：欢迎语 + 输入框一体居中 ---------- */
-.empty.with-composer{margin:0 auto;min-height:calc(100vh - 170px);display:flex;flex-direction:column;justify-content:center;padding:0 24px 20px}
-.empty.with-composer #composerBlock{width:100%;margin-top:28px}
+.empty.with-composer{margin:0 auto;padding:0 24px 48px;display:flex;flex-direction:column;align-items:center}
+.empty.with-composer .home-hero{width:100%;min-height:calc(100dvh - 88px);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px 0 28px}
+.empty.with-composer #composerBlock{width:100%;max-width:720px;margin-top:20px}
 .empty.with-composer .composer{width:100%}
 .empty.with-composer .composer-meta{width:100%}
 /* ---------- 无障碍 / 交互（规范：150ms、柔和不刺眼） ---------- */
@@ -547,15 +548,38 @@ button,.nav-row,.kid,.proj,.chips button{transition:background var(--dur-fast) v
 /* ---------- 首页：额度药丸 / 最近产物 ---------- */
 .plan-pill{display:inline-flex;align-items:center;gap:8px;margin:0 auto 20px;padding:6px 14px;border-radius:999px;background:var(--panel2);color:var(--dim);font-size:13px;cursor:pointer;border:1px solid transparent}
 .plan-pill:hover{border-color:var(--line);color:var(--text)}
-.recent-art{margin:28px auto 0;width:100%;max-width:720px;text-align:left}
-.ra-head{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--faint);margin-bottom:10px}
+.recent-art{margin:12px auto 0;padding-top:24px;border-top:1px solid var(--line);width:100%;max-width:780px;text-align:left}
+.ra-head{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--faint);margin-bottom:12px}
 .ra-head button{font-size:13px;color:var(--faint);padding:2px 6px;border-radius:6px}
 .ra-head button:hover{color:var(--text);background:var(--panel2)}
-.ra-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
-.ra-card{display:block;text-align:left;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--panel);min-width:0}
+.ra-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.ra-card{display:flex;flex-direction:column;text-align:left;border:1px solid var(--line);border-radius:12px;padding:10px 12px 12px;background:var(--panel);min-width:0;overflow:hidden}
 .ra-card:hover{background:var(--panel2);border-color:var(--color-line-strong,var(--line))}
-.ra-card .n{font-size:13px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ra-card .m{font-size:11px;color:var(--faint);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ra-card .n{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:500;color:var(--text);min-width:0}
+.ra-card .n > span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ra-card .n .ftype{flex:0 0 auto;font-size:10px;font-weight:500;color:var(--faint);border:1px solid var(--line);border-radius:4px;padding:0 4px;letter-spacing:.02em}
+.ra-card .m{font-size:11px;color:var(--faint);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prev-render{position:relative;width:100%;height:152px;overflow:hidden;border-radius:8px;border:1px solid var(--line);background:var(--bg);margin-bottom:10px;pointer-events:none}
+.pp-card .prev-render{height:168px;margin-bottom:12px}
+.prev-render::after{content:"";position:absolute;inset:auto 0 0 0;height:36px;background:linear-gradient(to bottom,transparent,var(--bg));pointer-events:none}
+.prev-render img{width:100%;height:100%;object-fit:cover;display:block}
+.prev-render .mini-md{padding:10px 12px;font-size:11px;line-height:1.45;color:var(--dim);text-align:left;word-break:break-word}
+.prev-render .mini-md h1,.prev-render .mini-md h2,.prev-render .mini-md h3,.prev-render .mini-md h4{font-family:var(--font-sans);font-size:12.5px;font-weight:600;line-height:1.35;margin:0 0 5px;color:var(--text)}
+.prev-render .mini-md h2,.prev-render .mini-md h3,.prev-render .mini-md h4{font-size:11.5px}
+.prev-render .mini-md p,.prev-render .mini-md ul,.prev-render .mini-md ol{margin:0 0 5px;font-size:11px;line-height:1.45}
+.prev-render .mini-md ul,.prev-render .mini-md ol{padding-left:14px}
+.prev-render .mini-md table{width:100%;border-collapse:collapse;font-size:9.5px;margin:4px 0}
+.prev-render .mini-md th,.prev-render .mini-md td{padding:2px 4px;border:1px solid var(--line);text-align:left}
+.prev-render .mini-md pre{margin:4px 0;padding:5px 7px;font-size:9.5px;line-height:1.35;overflow:hidden;border-radius:6px;background:var(--panel)}
+.prev-render .mini-md code{font-size:9.5px}
+.prev-render .mini-code{margin:0;padding:10px 12px;font-size:10px;line-height:1.45;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--dim);white-space:pre-wrap;word-break:break-all;text-align:left}
+.prev-render .mini-page{width:300%;height:300%;transform:scale(0.333333);transform-origin:0 0;border:0;display:block;pointer-events:none;background:#fff}
+.prev-render .mini-slide{height:100%;padding:12px 14px;display:flex;flex-direction:column;justify-content:center;gap:6px;text-align:left}
+.prev-render .mini-slide .ms-t{font-size:13px;font-weight:600;color:var(--text);line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.prev-render .mini-slide .ms-b{margin:0;padding-left:14px;font-size:10.5px;line-height:1.4;color:var(--dim)}
+.prev-render .mini-slide .ms-b li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prev-render .mini-slide .ms-n{margin-top:auto;font-size:10px;color:var(--faint)}
+.prev-render .mini-empty{height:100%;display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--faint)}
 /* ---------- 模型菜单（Claude 结构） ---------- */
 .model-pop{width:340px;padding:6px;border-radius:var(--radius-panel);max-height:min(72vh,660px);overflow-y:auto;overscroll-behavior:contain}
 .mp-list{display:grid;gap:1px}
@@ -1200,7 +1224,7 @@ button,.nav-row,.kid,.proj,.chips button{transition:background var(--dur-fast) v
 /* 消息里的图片：圆角 12、细边 */
 .imgbox img{border-radius:12px;border:1px solid var(--line)}
 /* Claude 首页没有那行副标题，去掉以贴近比例 */
-.empty > p{display:none}
+.empty > p,.empty .home-hero > p{display:none}
 .empty.with-composer #composerBlock{margin-top:20px}
 .chips{margin:14px 0 0}
 /* ---------- 第 8 轮：附件条 / 停止按钮 / 滚动渐隐 ---------- */

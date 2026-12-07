@@ -5,7 +5,7 @@
 
 import { mountDocEditor, markdownEntities, documentMarkdown, documentPayloads, renderDocumentContent } from './doc-editor.js?v=20261208-fix1';
 import { exportDocument } from './doc-export.js?v=20261208-fix1';
-const APP_BUILD = '2026-12-08-2 安全与稳定性修复';
+const APP_BUILD = '2026-12-08-3 首页居中与产物预览修复';
 const DEFAULT_BACKEND = 'https://ai.coldrain-aichat.com';
 
 /* ---------------- 图标（Lucide，ISC） ---------------- */
@@ -1003,9 +1003,17 @@ function artifactPreview(it) {
     return box;
   }
   if (/\.(md|markdown|txt)$/i.test(name)) {
+    if (!content.trim()) {
+      box.append(el('div', 'mini-empty', '空白文档'));
+      return box;
+    }
     const mdBox = el('div', 'mini-md bd');
-    mdBox.innerHTML = md(content || '');
+    mdBox.innerHTML = md(content.slice(0, 1200));
     box.append(mdBox);
+    return box;
+  }
+  if (!content.trim()) {
+    box.append(el('div', 'mini-empty', '空文件'));
     return box;
   }
   box.append(el('pre', 'mini-code', content.slice(0, 400)));
@@ -3603,6 +3611,10 @@ function renderThread() {
   updateCtx();
 
   const restore = () => {
+    if (!allMsgs.length) {
+      scrollBox.scrollTop = 0;
+      return;
+    }
     if (prevDist < 60) {
       scrollBox.scrollTop = scrollBox.scrollHeight;
     } else {
@@ -4694,7 +4706,7 @@ scrollBox.addEventListener('touchmove', () => { if (!atBottom()) stickBottom = f
 
 /* 图片/代码块等异步撑高内容时，只要在底部就继续贴底（这是“往上弹”的根因） */
 const threadRO = new ResizeObserver(() => {
-  // 用「变化之前」的离底距离判断：当前值已经被新内容撑大了
+  if (!$('#empty').hidden) return;
   if (lastDist < 120) scrollBox.scrollTop = scrollBox.scrollHeight;
 });
 try { threadRO.observe(thread); } catch {}
@@ -8216,7 +8228,7 @@ function renderFilesPage() {
     prev.classList.add('prev');
     card.append(prev);
     const n = el('div', 'n');
-    n.append(el('span', 'ftype', /\.html?$/i.test(it.name) ? '</>' : /.(png|jpe?g|gif|svg)$/i.test(it.name) ? 'IMG' : 'FILE'));
+    n.append(el('span', 'ftype', /\.html?$/i.test(it.name) ? '</>' : /\.(png|jpe?g|gif|svg)$/i.test(it.name) ? 'IMG' : 'FILE'));
     n.append(el('span', null, it.name));
     card.append(n);
     card.append(el('div', 'm', it.convTitle + ' · ' + when(it.at)));
@@ -8568,17 +8580,18 @@ function renderGreeting() {
 const composerBlockEl = document.querySelector('#composerBlock');
 function layoutHomeComposer() {
   const emptyBox = $('#empty');
+  const heroBox = $('#homeHero') || emptyBox;
   const mainBox = $('#main');
   if (!composerBlockEl || !emptyBox || !mainBox) return;
   const cv = current();
   const isEmpty = !cv || !(cv.messages || []).length;
-  const inEmpty = composerBlockEl.parentElement === emptyBox;
-  if (isEmpty && !inEmpty) {
-    emptyBox.append(composerBlockEl);
+  const inHero = composerBlockEl.parentElement === heroBox;
+  if (isEmpty && !inHero) {
+    heroBox.append(composerBlockEl);
     const art = $('#recentArt');
-    if (art) emptyBox.append(art);
+    if (art && art.parentElement !== emptyBox) emptyBox.append(art);
     emptyBox.classList.add('with-composer');
-  } else if (!isEmpty && inEmpty) {
+  } else if (!isEmpty && inHero) {
     const meter = mainBox.querySelector(':scope > .meter');
     if (meter) mainBox.insertBefore(composerBlockEl, meter);
     else mainBox.append(composerBlockEl);

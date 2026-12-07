@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="dark">
 <title>毛豆 · 大肥鱼的小站</title>
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="style.css?v=202612082">
+<link rel="stylesheet" href="style.css?v=202612083">
 <link rel="stylesheet" href="doc-editor.css?v=20261123notion2">
 <link rel="stylesheet" href="doc-layout.css?v=20261123notion2">
 <link rel="stylesheet" href="space-doc.css?v=20261123notion2">
@@ -14,8 +14,8 @@
   <script defer src="vendor/katex/katex.min.js"></script>
 <meta name="interface-font-project" content="maodou">
 <meta name="interface-font-original" content="毛豆原字体（Inter / Newsreader）">
-<link rel="stylesheet" href="interface-font.css?v=202612082">
-<script defer src="interface-font.js?v=202612082"></script>
+<link rel="stylesheet" href="interface-font.css?v=202612083">
+<script defer src="interface-font.js?v=202612083"></script>
 </head>
 <body>
 <div id="app">
@@ -220,18 +220,20 @@
         <div class="pp-grid" id="fpGrid"></div>
       </div>
       <div class="empty" id="empty">
-        <div class="plan-pill" id="planPill" hidden></div>
-        <h1 class="greet"><span class="mark"><svg class="mark-svg" width="40" height="40" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"></svg></span><span id="greetText">今天想聊点什么？</span></h1>
-        <p>问问题、写东西、看代码；也能发图问图、联网查资料。</p>
+        <div class="home-hero" id="homeHero">
+          <div class="plan-pill" id="planPill" hidden></div>
+          <h1 class="greet"><span class="mark"><svg class="mark-svg" width="40" height="40" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"></svg></span><span id="greetText">今天想聊点什么？</span></h1>
+          <p>问问题、写东西、看代码；也能发图问图、联网查资料。</p>
+          <div class="chips">
+            <button data-p="帮我把这段需求拆成可执行的任务清单">拆解需求</button>
+            <button data-p="用通俗的话解释一下注意力机制">解释概念</button>
+            <button data-p="写一段 Python 脚本，扫描目录下所有超过 100MB 的文件">写脚本</button>
+            <button data-p="画一只在雨里打伞的橘猫，赛博朋克霓虹夜景" data-img="1">生成一张图</button>
+          </div>
+        </div>
         <div class="recent-art" id="recentArt" hidden>
           <div class="ra-head"><span>最近的 Artifacts</span><button type="button" id="raAll">查看全部</button></div>
           <div class="ra-list" id="raList"></div>
-        </div>
-        <div class="chips">
-          <button data-p="帮我把这段需求拆成可执行的任务清单">拆解需求</button>
-          <button data-p="用通俗的话解释一下注意力机制">解释概念</button>
-          <button data-p="写一段 Python 脚本，扫描目录下所有超过 100MB 的文件">写脚本</button>
-          <button data-p="画一只在雨里打伞的橘猫，赛博朋克霓虹夜景" data-img="1">生成一张图</button>
         </div>
       </div>
       <div class="thread" id="thread"></div>
@@ -852,6 +854,6 @@
   </div>
 </div>
 
-<script src="app.js?v=202612082" type="module"></script>
+<script src="app.js?v=202612083" type="module"></script>
 </body>
 </html>
