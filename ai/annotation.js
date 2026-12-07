@@ -181,17 +181,27 @@ function shapePath([x,y,w,h],shape,radius = 0) {
   return p;
 }
 
+const patternCache = new WeakMap();
 function fillPath(ctx,p,s) {
   if (s.fillMode === 'border') return;
   ctx.fillStyle=s.fill;
   if (s.fillMode === 'solid') { ctx.fill(p); return; }
-  const tile=document.createElement('canvas'); tile.width=12;tile.height=12;
-  const line=tile.getContext('2d'),l=(x0,y0,x1,y1)=>{line.moveTo(x0,y0);line.lineTo(x1,y1);};
-  line.strokeStyle=s.fill;line.lineWidth=1.6;
-  l(-6,6,6,-6);l(0,12,12,0);l(6,18,18,6);
-  if(s.fillMode==='cross'){l(0,0,12,12);l(-6,6,6,18);l(6,-6,18,6);}
-  line.stroke();
-  ctx.fillStyle=ctx.createPattern(tile,'repeat');ctx.fill(p);
+  let map=patternCache.get(ctx);
+  if(!map){map=new Map();patternCache.set(ctx,map);}
+  const key=s.fillMode+'|'+s.fill;
+  let pat=map.get(key);
+  if(!pat){
+    if(map.size>=64)map.delete(map.keys().next().value);
+    const tile=document.createElement('canvas'); tile.width=12;tile.height=12;
+    const line=tile.getContext('2d'),l=(x0,y0,x1,y1)=>{line.moveTo(x0,y0);line.lineTo(x1,y1);};
+    line.strokeStyle=s.fill;line.lineWidth=1.6;
+    l(-6,6,6,-6);l(0,12,12,0);l(6,18,18,6);
+    if(s.fillMode==='cross'){l(0,0,12,12);l(-6,6,6,18);l(6,-6,18,6);}
+    line.stroke();
+    pat=ctx.createPattern(tile,'repeat');
+    map.set(key,pat);
+  }
+  ctx.fillStyle=pat;ctx.fill(p);
 }
 function strokeStyle(ctx,s) {
   ctx.strokeStyle = s.c; ctx.fillStyle = s.c; ctx.lineWidth = s.lw;
@@ -372,61 +382,71 @@ function drawNumber(ctx,a,s,H) {
   ctx.fillStyle=s.numShape.endsWith('solid')?'#fff':s.c;ctx.fillText(label,x,y);
 }
 
+let maskBufferCanvas, maskSmallCanvas, maskInkCanvas;
 function maskEffect(ctx,a,s,H,image,scale) {
   if (!image) return;
   const free=annotationPen.has(a.t), mask=new Path2D();
   const boxes=a.t==='filterAuto'?a.regions.map(([x,y,w,h])=>[x*W,y*H,w*W,h*H]):[boxOf(a,H)];
   if(!free)for(const box of boxes)mask.addPath(shapePath(box,s.shape,s.radius));
   const width=ctx.canvas.width,height=ctx.canvas.height;
-  const buffer=document.createElement('canvas');
-  buffer.width=width;buffer.height=height;
-  const b=buffer.getContext('2d');
-  const restore = a.t.startsWith('erase')||s.filter==='restore';
-  if (restore) b.drawImage(image,0,0,width,height);
-  else if (s.filter==='mosaic') {
-    const px=(3+s.strength*48)*scale;
-    const small=document.createElement('canvas');
-    small.width=Math.max(1,Math.ceil(width/px));small.height=Math.max(1,Math.ceil(height/px));
-    small.getContext('2d').drawImage(ctx.canvas,0,0,small.width,small.height);
-    b.imageSmoothingEnabled=false;b.drawImage(small,0,0,width,height);
-  } else if (s.filter==='emboss') {
-    b.drawImage(ctx.canvas,0,0);
-    const data=b.getImageData(0,0,width,height), copy=new Uint8ClampedArray(data.data);
-    for(let y=1;y<height-1;y++)for(let x=1;x<width-1;x++){
-      const i=(y*width+x)*4, j=i-(width+1)*4;
-      for(let c=0;c<3;c++)data.data[i+c]=128+(copy[i+c]-copy[j+c])*(1+s.strength*4);
-    }
-    b.putImageData(data,0,0);
-  } else {
-    const f={blur:`blur(${(1+s.strength*34)*scale}px)`,gray:'grayscale(1)',invert:'invert(1)',brightness:`brightness(${.25+s.strength*1.75})`};
-    b.filter=f[s.filter];b.drawImage(ctx.canvas,0,0);
-  }
-  if(free||restore){
-    const ink=document.createElement('canvas');ink.width=width;ink.height=height;
-    const k=ink.getContext('2d');k.scale(scale,scale);
-    if(free){k.lineCap='round';k.lineJoin='round';k.lineWidth=s.lw;k.stroke(brushPath(a.pts,H));}
-    else k.fill(mask);
-    if(restore){
-      const [l,t,r,bottom]=annotationBounds(a,H/W),pad=(free?s.lw*scale/2:0)+2;
-      const x=Math.max(0,Math.floor(l*width-pad)),y=Math.max(0,Math.floor(t*H*scale-pad));
-      const w=Math.min(width,Math.ceil(r*width+pad))-x,h=Math.min(height,Math.ceil(bottom*H*scale+pad))-y;
-      const mask=k.getImageData(x,y,w,h).data,base=b.getImageData(x,y,w,h).data;
-      const output=ctx.getImageData(x,y,w,h),data=output.data;
-      for(let i=0;i<data.length;i+=4){
-        const coverage=mask[i+3];
-        if(!coverage)continue;
-        if(coverage===255){data.set(base.subarray(i,i+4),i);continue;}
-        if(base[i]===data[i]&&base[i+1]===data[i+1]&&base[i+2]===data[i+2]&&base[i+3]===data[i+3])continue;
-        const original=base[i+3]*coverage,edited=data[i+3]*(255-coverage),alpha=original+edited;
-        if(alpha)for(let c=0;c<3;c++)data[i+c]=(base[i+c]*original+data[i+c]*edited)/alpha;
-        data[i+3]=alpha/255;
+  if(width<=0||height<=0)return;
+  const buffer=maskBufferCanvas||(maskBufferCanvas=document.createElement('canvas'));
+  const small=maskSmallCanvas||(maskSmallCanvas=document.createElement('canvas'));
+  const ink=maskInkCanvas||(maskInkCanvas=document.createElement('canvas'));
+  try {
+    buffer.width=width;buffer.height=height;
+    const b=buffer.getContext('2d');
+    const restore = a.t.startsWith('erase')||s.filter==='restore';
+    if (restore) b.drawImage(image,0,0,width,height);
+    else if (s.filter==='mosaic') {
+      const px=(3+s.strength*48)*scale;
+      small.width=Math.max(1,Math.ceil(width/px));small.height=Math.max(1,Math.ceil(height/px));
+      small.getContext('2d').drawImage(ctx.canvas,0,0,small.width,small.height);
+      b.imageSmoothingEnabled=false;b.drawImage(small,0,0,width,height);
+    } else if (s.filter==='emboss') {
+      b.drawImage(ctx.canvas,0,0);
+      const data=b.getImageData(0,0,width,height), copy=new Uint8ClampedArray(data.data);
+      for(let y=1;y<height-1;y++)for(let x=1;x<width-1;x++){
+        const i=(y*width+x)*4, j=i-(width+1)*4;
+        for(let c=0;c<3;c++)data.data[i+c]=128+(copy[i+c]-copy[j+c])*(1+s.strength*4);
       }
-      ctx.putImageData(output,x,y);
-      return;
+      b.putImageData(data,0,0);
+    } else {
+      const f={blur:`blur(${(1+s.strength*34)*scale}px)`,gray:'grayscale(1)',invert:'invert(1)',brightness:`brightness(${.25+s.strength*1.75})`};
+      b.filter=f[s.filter];b.drawImage(ctx.canvas,0,0);
     }
-    b.globalCompositeOperation='destination-in';b.drawImage(ink,0,0);
-  } else ctx.clip(mask);
-  ctx.drawImage(buffer,0,0,W,H);
+    if(free||restore){
+      ink.width=width;ink.height=height;
+      const k=ink.getContext('2d');k.scale(scale,scale);
+      if(free){k.lineCap='round';k.lineJoin='round';k.lineWidth=s.lw;k.stroke(brushPath(a.pts,H));}
+      else k.fill(mask);
+      if(restore){
+        const [l,t,r,bottom]=annotationBounds(a,H/W),pad=(free?s.lw*scale/2:0)+2;
+        const x=Math.max(0,Math.floor(l*width-pad)),y=Math.max(0,Math.floor(t*H*scale-pad));
+        const w=Math.min(width,Math.ceil(r*width+pad))-x,h=Math.min(height,Math.ceil(bottom*H*scale+pad))-y;
+        if(w<=0||h<=0)return;
+        const maskData=k.getImageData(x,y,w,h).data,base=b.getImageData(x,y,w,h).data;
+        const output=ctx.getImageData(x,y,w,h),data=output.data;
+        for(let i=0;i<data.length;i+=4){
+          const coverage=maskData[i+3];
+          if(!coverage)continue;
+          if(coverage===255){data.set(base.subarray(i,i+4),i);continue;}
+          if(base[i]===data[i]&&base[i+1]===data[i+1]&&base[i+2]===data[i+2]&&base[i+3]===data[i+3])continue;
+          const original=base[i+3]*coverage,edited=data[i+3]*(255-coverage),alpha=original+edited;
+          if(alpha)for(let c=0;c<3;c++)data[i+c]=(base[i+c]*original+data[i+c]*edited)/alpha;
+          data[i+3]=alpha/255;
+        }
+        ctx.putImageData(output,x,y);
+        return;
+      }
+      b.globalCompositeOperation='destination-in';b.drawImage(ink,0,0);
+    } else ctx.clip(mask);
+    ctx.drawImage(buffer,0,0,W,H);
+  } finally {
+    buffer.width=buffer.height=0;
+    small.width=small.height=0;
+    ink.width=ink.height=0;
+  }
 }
 
 function drawLegacy(ctx,a,H) {
@@ -455,18 +475,23 @@ function drawLegacy(ctx,a,H) {
 const smartKey = a => JSON.stringify([a.t,a.x1,a.y1,a.x2,a.y2,a.pts,a.style.shape,a.style.radius,a.style.lw]);
 export const usesSmartErase = a => a.v===2 && a.style?.filter==='smart' && (a.t==='filterRect'||a.t==='filterPen');
 const smartCache=new WeakMap();
+const smartKeyCache=new Map();
 let worker, serial=0;
 const jobs=new Map();
 function reconstructPatch(width,height,source,mask) {
   if(!worker){
-    worker=new Worker(new URL('./annotation-smart-worker.js?v=20261126a1',import.meta.url),{type:'module'});
+    worker=new Worker(new URL('./annotation-smart-worker.js?v=20261208-fix1',import.meta.url),{type:'module'});
     worker.addEventListener('message',({data})=>{
-      const job=jobs.get(data.id);jobs.delete(data.id);
+      const job=jobs.get(data.id);
+      if(!job)return;
+      jobs.delete(data.id);
       if(data.error)job.reject(new Error(data.error));else job.resolve(data.result);
     });
     worker.addEventListener('error',()=>{
       for(const job of jobs.values())job.reject(new Error('智能擦除进程无法启动'));
       jobs.clear();
+      worker?.terminate();
+      worker=null;
     });
   }
   const id=++serial;
@@ -481,6 +506,7 @@ async function makeSmartPatch(image,a,ar) {
   const brushMargin=a.t==='filterPen'?s.lw*scale:0;
   const x=Math.max(0,Math.floor(left*width-256-brushMargin)),y=Math.max(0,Math.floor(top*height-256-brushMargin));
   const w=Math.min(width,Math.ceil(right*width+256+brushMargin))-x,h=Math.min(height,Math.ceil(bottom*height+256+brushMargin))-y;
+  if(w<=0||h<=0)return null;
   const tile=document.createElement('canvas');tile.width=w;tile.height=h;
   const ctx=tile.getContext('2d',{willReadFrequently:true});
   ctx.drawImage(image,x/ratio,y/ratio,w/ratio,h/ratio,0,0,w,h);
@@ -495,18 +521,49 @@ async function makeSmartPatch(image,a,ar) {
   ctx.putImageData(new ImageData(result,w,h),0,0);
   return {tile,x:x/scale,y:y/scale,w:w/scale,h:h/scale};
 }
-export async function prepareSmartErase(image,items,ar) {
+export async function prepareSmartErase(image,items,ar,cacheKey) {
   if(!image||!items.some(usesSmartErase))return new Map();
+  let aspect=ar, keyPrefix=cacheKey;
+  if(typeof ar==='string'){keyPrefix=ar;aspect=image.width?image.height/image.width:1;}
+  if(!Number.isFinite(aspect)||aspect<=0)aspect=image.width?image.height/image.width:1;
+  const targets=items.filter(usesSmartErase);
+  if(typeof keyPrefix==='string'&&keyPrefix){
+    return new Map(await Promise.all(targets.map(async a=>{
+      const key=smartKey(a), fullKey=keyPrefix+'|'+key;
+      if(smartKeyCache.has(fullKey)){
+        const hit=smartKeyCache.get(fullKey);
+        smartKeyCache.delete(fullKey);
+        smartKeyCache.set(fullKey,hit);
+      }else{
+        if(smartKeyCache.size>=64)smartKeyCache.delete(smartKeyCache.keys().next().value);
+        smartKeyCache.set(fullKey,makeSmartPatch(image,a,aspect).catch(error=>{smartKeyCache.delete(fullKey);throw error;}));
+      }
+      return [key,await smartKeyCache.get(fullKey)];
+    })));
+  }
   if(!smartCache.has(image))smartCache.set(image,new Map());
   const cache=smartCache.get(image);
-  return new Map(await Promise.all(items.filter(usesSmartErase).map(async a=>{
+  return new Map(await Promise.all(targets.map(async a=>{
     const key=smartKey(a);
     if(!cache.has(key)){
       if(cache.size>=24)cache.delete(cache.keys().next().value);
-      cache.set(key,makeSmartPatch(image,a,ar).catch(error=>{cache.delete(key);throw error;}));
+      cache.set(key,makeSmartPatch(image,a,aspect).catch(error=>{cache.delete(key);throw error;}));
     }
     return [key,await cache.get(key)];
   })));
+}
+
+function colorWithAlpha(color, alpha) {
+  const c=String(color||'#000000').trim();
+  const hex=c.match(/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i);
+  if(hex){
+    const raw=hex[1].length===3?hex[1].replace(/./g,ch=>ch+ch):hex[1].slice(0,6);
+    const r=parseInt(raw.slice(0,2),16),g=parseInt(raw.slice(2,4),16),b=parseInt(raw.slice(4,6),16);
+    return `rgba(${r},${g},${b},${alpha})`;
+  }
+  const rgb=c.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+  if(rgb)return `rgba(${rgb[1]},${rgb[2]},${rgb[3]},${alpha})`;
+  return `rgba(0,0,0,${alpha})`;
 }
 
 export function drawAnnotations(canvas,image,items,ar,smartPatches) {
@@ -571,12 +628,14 @@ export function drawAnnotations(canvas,image,items,ar,smartPatches) {
       const xGap=Math.max(s.gap,ctx.measureText(a.s).width+s.gap),m=Math.hypot(W,H)*1.1;
       for(let y=-m;y<m;y+=Math.max(s.gap,s.fontSize+8))for(let x=-m;x<m;x+=xGap)ctx.fillText(a.s,x,y);
     } else if(a.t==='magnifier'&&image) {
-      const [x,y,w,h]=boxOf(a,H),tw=Math.min(w*s.zoom,W),th=Math.min(h*s.zoom,H);
+      const [x,y,w,h]=boxOf(a,H);
+      if(w<=0||h<=0||image.width<=0||image.height<=0){ctx.restore();continue;}
+      const tw=Math.min(w*s.zoom,W),th=Math.min(h*s.zoom,H);
       const tx=cap(a.x3!=null?a.x3*W:x+w+18,0,W-tw),ty=cap(a.y3!=null?a.y3*H:y-h*.35,0,H-th);
       if(s.connector!=='none'){
         const first=[x+w/2,y+h/2],last=[tx+tw/2,ty+th/2];
         if(s.connector==='gradient'){
-          const g=ctx.createLinearGradient(...first,...last);g.addColorStop(0,s.c+'70');g.addColorStop(1,s.c+'10');ctx.fillStyle=g;
+          const g=ctx.createLinearGradient(...first,...last);g.addColorStop(0,colorWithAlpha(s.c,0.44));g.addColorStop(1,colorWithAlpha(s.c,0.06));ctx.fillStyle=g;
           ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+w,y+h);ctx.lineTo(tx+tw,ty+th);ctx.lineTo(tx,ty);ctx.fill();
         } else {
           ctx.beginPath();ctx.moveTo(...first);ctx.lineTo(...last);ctx.stroke();drawHead(ctx,last,first,s.end,s,12*s.headScale);

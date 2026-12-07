@@ -1,4 +1,4 @@
-import {mountBlockLayout} from './doc-layout.js?v=20261123notion2';
+import {mountBlockLayout} from './doc-layout.js?v=20261208-fix1';
 
 const element = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -316,6 +316,7 @@ function bodyMap(root) {
       raw += node.data;
       places.set(node,{start}); leaves.push({node,start,end:raw.length}); return;
     }
+    if (node.nodeType !== Node.ELEMENT_NODE || !node.dataset) return;
     const data = node.dataset;
     if (data.atom !== undefined || node.tagName === 'BR') {
       raw += data.atom ?? (node.parentNode.childNodes.length === 1 ? '' : '\n');
@@ -472,9 +473,18 @@ export function mountDocEditor(container,{entities,onChange=()=>{},onSelection=(
   function restore(redo=false){
     if(readOnly)return;
     const stack=redo?future:history,other=redo?history:future;
-    if(!same(baseline)){history.length=future.length=0;baseline=snapshot();return;}
-    const items=stack.pop();if(!items)return;
-    other.push(baseline);
+    let items;
+    if(!same(baseline)){
+      if(redo){
+        history.push(baseline);if(history.length>60)history.shift();
+        baseline=snapshot();future.length=0;return;
+      }
+      future.push(snapshot());
+      items=baseline;
+    }else{
+      items=stack.pop();if(!items)return;
+      other.push(baseline);
+    }
     for(const item of items){item.e.payload=structuredClone(item.p);item.e.joinBefore=item.before;item.e.joinAfter=item.after;}
     entities.splice(0,entities.length,...items.map(i=>i.e));baseline=snapshot();writingGroup=null;
     closePopup();layout.clear();refresh();onChange(entities);
@@ -670,6 +680,7 @@ export function mountDocEditor(container,{entities,onChange=()=>{},onSelection=(
     for(const {r,map,set} of jobs){
       const source=r.entity.payload.text;
       const edits=[],visited=new Set();
+      let firstDelta=null,lastEndTrim=0;
       for(const span of set){
         if(span.wrapper&&(remove||kind==='link')){
           const node=span.wrapper;if(visited.has(node))continue;visited.add(node);
@@ -677,18 +688,28 @@ export function mountDocEditor(container,{entities,onChange=()=>{},onSelection=(
           const a=Math.max(left,r.from),b=Math.min(right,r.to);
           const before=node.dataset.before||'',after=node.dataset.after||'';
           const wrap=(lo,hi)=>lo<hi?before+source.slice(lo,hi)+after:'';
-          const target=kind==='link'?'['+source.slice(a,b)+']('+destination(url)+')':source.slice(a,b);
+          const dest=kind==='link'?destination(url):'';
+          const target=kind==='link'?'['+escapeLabel(source.slice(a,b))+']('+dest+')':source.slice(a,b);
+          if(firstDelta===null){
+            if(remove)firstDelta=a===left?-before.length:after.length;
+            else firstDelta=a===left?1-before.length:after.length+1;
+          }
+          lastEndTrim=remove?(b===right?-after.length:before.length):(b===right?dest.length+3-after.length:dest.length+3+before.length);
           edits.push({a:left-before.length,b:right+after.length,value:wrap(left,a)+target+wrap(b,right)});
         }else if(!span.wrapper){
           const inside=source.slice(span.a,span.b);
-          edits.push({a:span.a,b:span.b,value:kind==='link'?'['+inside+']('+destination(url)+')':token+inside+token});
+          const dest=kind==='link'?destination(url):'';
+          const formatted=kind==='link'?'['+escapeLabel(inside)+']('+dest+')':token+inside+token;
+          if(firstDelta===null)firstDelta=kind==='link'?1:token.length;
+          lastEndTrim=kind==='link'?dest.length+3:token.length;
+          edits.push({a:span.a,b:span.b,value:formatted});
         }
       }
       let val=source;
       for(const ed of edits.sort((a,b)=>b.a-a.a))val=val.slice(0,ed.a)+ed.value+val.slice(ed.b);
       r.entity.payload.text=val;
-      if(!start)start={e:r.entity,n:r.from+(remove? -2:token?.length||1)};
-      end={e:r.entity,n:r.to+val.length-source.length-(remove?-2:token?.length||1)};
+      if(!start)start={e:r.entity,n:r.from+(firstDelta??0)};
+      end={e:r.entity,n:r.to+val.length-source.length-lastEndTrim};
     }
     closePopup();changed();refresh();if(start&&end)focusRange(start.e,Math.max(0,start.n),end.e,Math.max(0,end.n));
   }
@@ -822,9 +843,11 @@ export function mountDocEditor(container,{entities,onChange=()=>{},onSelection=(
     else next[0].payload.text=before+next[0].payload.text;
     let e=next.at(-1),at=e.payload.text.length;
     if(tail&&e.payload.figures?.length){e=newEntity({...inherited(lastRange.entity),text:tail});next.push(e);at=0;}else e.payload.text+=tail;
-    const original=next[0];Object.assign(first.payload,original.payload);next[0]=first; if(e===original)e=first;
-    if(first.payload.figures?.length&&!original.payload.figures?.length && next.length>1){
-      const figures=first.payload.figures;delete first.payload.figures;next.push(newEntity({...inherited(first),text:'',figures}));
+    const original=next[0],prevFigures=first.payload.figures;
+    first.payload=original.payload;next[0]=first; if(e===original)e=first;
+    if(prevFigures?.length&&!original.payload.figures?.length){
+      if(next.length>1)next.push(newEntity({...inherited(first),text:'',figures:prevFigures}));
+      else first.payload.figures=prevFigures;
     }
     entities.splice(i,j-i+1,...next);resetJoins();changed();refresh();focusSelection(e,at);
   }

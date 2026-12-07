@@ -1,4 +1,4 @@
-import {annotationTools,annotationFields,annotationOptions,annotationDefaults,annotationPen,annotationText,annotationRotates,annotationBounds,annotationCaptionBounds,rotateAnnotationPoint,annotationCaretAndSelection,annotationTextOffset,numeral,drawAnnotations,prepareSmartErase,usesSmartErase} from './annotation.js?v=20261126a2';
+import {annotationTools,annotationFields,annotationOptions,annotationDefaults,annotationPen,annotationText,annotationRotates,annotationBounds,annotationCaptionBounds,rotateAnnotationPoint,annotationCaretAndSelection,annotationTextOffset,numeral,drawAnnotations,prepareSmartErase,usesSmartErase} from './annotation.js?v=20261208-fix1';
 
 const clamp = (v,min=0,max=1) => Math.max(min,Math.min(max,v));
 const colors = ['#f5222d','#fa8c16','#faad14','#52c41a','#13c2c2','#1677ff','#722ed1','#ffffff','#181818'];
@@ -14,7 +14,8 @@ const ordered = (a,b) => [Math.min(a.x,b.x),Math.min(a.y,b.y),Math.max(a.x,b.x),
 const lineTools = new Set(['arrow','line','distance','bracket']);
 const centeredShapes = new Set(['rect','ellipse','bubble','highlight','spotlight','magnifier','filterRect','eraseRect']);
 
-function detectRegions(image) {
+function detectRegions(image, signal) {
+  if (signal?.aborted) return Promise.reject(new Error('已取消区域识别'));
   const ratio=Math.min(1,1600/Math.max(image.width,image.height));
   const work=document.createElement('canvas');
   const width=work.width=Math.max(1,Math.round(image.width*ratio));
@@ -22,14 +23,22 @@ function detectRegions(image) {
   const ctx=work.getContext('2d',{willReadFrequently:true});
   ctx.drawImage(image,0,0,width,height);
   const {data}=ctx.getImageData(0,0,width,height);
-  const worker=new Worker(new URL('./annotation-region-worker.js?v=20261126a1',import.meta.url),{type:'module'});
+  work.width=work.height=0;
+  const worker=new Worker(new URL('./annotation-region-worker.js?v=20261208-fix1',import.meta.url),{type:'module'});
   return new Promise((resolve,reject)=>{
+    const onAbort=()=>{worker.terminate();reject(new Error('已取消区域识别'));};
+    if(signal)signal.addEventListener('abort',onAbort,{once:true});
     worker.addEventListener('message',({data})=>{
+      if(signal)signal.removeEventListener('abort',onAbort);
       worker.terminate();
       if(data.error){reject(new Error(data.error));return;}
       resolve(data.regions.sort((a,b)=>a[2]*a[3]-b[2]*b[3]).slice(0,180));
     },{once:true});
-    worker.addEventListener('error',()=>{worker.terminate();reject(new Error('区域识别引擎无法启动'));},{once:true});
+    worker.addEventListener('error',()=>{
+      if(signal)signal.removeEventListener('abort',onAbort);
+      worker.terminate();
+      reject(new Error('区域识别引擎无法启动'));
+    },{once:true});
     worker.postMessage({data,width,height},[data.buffer]);
   });
 }
@@ -77,7 +86,7 @@ export function openAnnotation({src,aspect,items,readImage,save,el}) {
   }));
   const undo=button('撤销',()=>history(before,after)),redo=button('重做',()=>history(after,before));
   const del=button('删除选中',()=>remove(selected));
-  const clear=button('清空',()=>{remember();list=[];selected=-1;sync(true);});
+  const clear=button('清空',()=>{if(textInput)textInput.blur();remember();list=[];selected=-1;sync(true);});
   const cancel=button('取消',close,'ghost');
   const done=button('完成',()=>{
     if(textInput)textInput.blur();
@@ -95,6 +104,7 @@ export function openAnnotation({src,aspect,items,readImage,save,el}) {
     before.push(structuredClone(snapshot));if(before.length>100)before.shift();after.length=0;
   }
   function history(source,dest) {
+    if(textInput)textInput.blur();
     if(!source.length)return;
     dest.push(structuredClone(list));list=source.pop();draft=null;selected=-1;sync(true);
   }
@@ -112,7 +122,7 @@ export function openAnnotation({src,aspect,items,readImage,save,el}) {
     if(index<0)ed.focus({preventScroll:true});
   }
   function close() {
-    events.abort();cancelAnimationFrame(frame);ed.remove();focusBefore?.focus({preventScroll:true});
+    events.abort();cancelAnimationFrame(frame);surface.width=surface.height=0;guide.width=guide.height=0;ed.remove();focusBefore?.focus({preventScroll:true});
   }
   function updateSetting(key,value) {
     const a=list[selected], type=a?.t||tool, options=styleFor(type);
@@ -127,10 +137,11 @@ export function openAnnotation({src,aspect,items,readImage,save,el}) {
   }
   function buildOptions() {
     const a=list[selected], type=a?.t||tool;
-    const values=a?{...annotationDefaults(type),...itemForEdit(a).style,n:a.n}:styleFor(type);
+    const editedStyle=a?itemForEdit(a).style:null;
+    const values=a?{...annotationDefaults(type),...editedStyle,n:a.n}:styleFor(type);
     if(a?.t==='bubble'){
-      values.textColor=a.style.textColor??a.style.c;
-      values.captionSize=a.style.captionSize??a.style.fontSize??values.captionSize;
+      values.textColor=editedStyle.textColor??editedStyle.c;
+      values.captionSize=editedStyle.captionSize??editedStyle.fontSize??values.captionSize;
     }
     const fields=[];
     if(annotationOptions[type]?.includes('c')){
@@ -310,7 +321,7 @@ export function openAnnotation({src,aspect,items,readImage,save,el}) {
   }
   function recognize() {
     tip.textContent='正在识别可标注的区域…';
-    detection=detectRegions(image);
+    detection=detectRegions(image,signal);
     detection.then(found=>{
       if(!ed.isConnected)return;
       regions=found;
@@ -348,6 +359,7 @@ export function openAnnotation({src,aspect,items,readImage,save,el}) {
       if(textInput!==input)return;
       const value=input.value.trim(), item=textEdit.item;
       textInput=null;textEdit=null;input.remove();
+      let rebuild=false;
       if(idx<0&&((commit&&value)||item.t==='num')){
         remember();list.push(commit&&value?{...item,s:value}:item);
         if(item.t==='num'){
@@ -355,9 +367,16 @@ export function openAnnotation({src,aspect,items,readImage,save,el}) {
           options.querySelector('[name="n"]').value=styleFor('num').n;
         }
       }else if(idx>=0&&commit&&value!==(a.s||'')){
-        remember();list[idx]={...item,s:value};
+        if(!value&&(item.t==='text'||item.t==='watermark')){
+          remember();list.splice(idx,1);
+          if(selected===idx)selected=-1;
+          else if(selected>idx)selected--;
+          rebuild=true;
+        }else{
+          remember();list[idx]={...item,s:value};
+        }
       }
-      sync();if(focus)ed.focus({preventScroll:true});
+      sync(rebuild);if(focus)ed.focus({preventScroll:true});
     };
     on(input,'keydown',e=>{
       if(e.isComposing)return;
@@ -440,8 +459,9 @@ export function openAnnotation({src,aspect,items,readImage,save,el}) {
       const left=handle.endsWith('w'),top=handle.startsWith('n');
       const px=alt?cx:left?r:x,py=alt?cy:top?bottom:y,m=alt?.5:1;
       const sx=clamp((p.x-px)/(m*(left?-w:w)),.05,100),sy=clamp((p.y-py)/(m*(top?-h:h)),.05,100);
-      list[selected]=shiftItem(a,(x,y)=>[clamp(px+(x-px)*sx),clamp(py+(y-py)*(shift?sx:sy))]);
-      if(a.t==='text'||a.t==='num')list[selected].style={...itemForEdit(a).style,fontSize:clamp(itemForEdit(a).style.fontSize*sx,8,150)};
+      const baseItem=(a.t==='text'||a.t==='num')?itemForEdit(a):a;
+      list[selected]=shiftItem(baseItem,(x,y)=>[clamp(px+(x-px)*sx),clamp(py+(y-py)*(shift?sx:sy))]);
+      if(baseItem.t==='text'||baseItem.t==='num')list[selected].style={...baseItem.style,fontSize:clamp(baseItem.style.fontSize*sx,8,150)};
     }
     if(rotation){
       const changed=list[selected],[l,t,r,b]=annotationBounds(changed,ar),x=(l+r)/2,y=(t+b)/2;
@@ -487,6 +507,7 @@ export function openAnnotation({src,aspect,items,readImage,save,el}) {
         textInput.setSelectionRange(at,at);requestDraw();return;
       }
       textInput.blur();
+      return;
     }
     if(tool==='select'||tool==='erase'){
       const hit=list.findLastIndex(a=>at(a,p));
@@ -552,7 +573,7 @@ export function openAnnotation({src,aspect,items,readImage,save,el}) {
         }else if(a.pts||Math.hypot(a.x2-a.x1,a.y2-a.y1)>.004)add(a);
       }
     }
-    sync();
+    sync(Boolean(tool==='select'&&previous?.changed));
   };
   on(surface,'pointerup',end);on(surface,'pointercancel',end);
   on(entries,'pointerdown',e=>{
@@ -578,7 +599,7 @@ export function openAnnotation({src,aspect,items,readImage,save,el}) {
   const stageSize=new ResizeObserver(fit);
   stageSize.observe(stage);
   signal.addEventListener('abort',()=>stageSize.disconnect(),{once:true});
-  on(base,'load',()=>{if(!image){ar=base.naturalHeight/base.naturalWidth;fit();}});
+  on(base,'load',()=>{if(!image&&base.naturalWidth>0&&base.naturalHeight>0){ar=base.naturalHeight/base.naturalWidth;fit();}});
   readImage().then(bitmap=>{
     if(!ed.isConnected){bitmap.close();return;}
     image=bitmap;base.style.visibility='hidden';ar=image.height/image.width;fit();refreshSmart();

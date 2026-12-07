@@ -1,9 +1,9 @@
-import {annotationSignature,annotationText,drawAnnotations,prepareSmartErase} from './annotation.js?v=20261126a2';
-import {openAnnotation} from './annotation-editor.js?v=20261126a3';
-import { mountDocEditor } from './doc-editor.js?v=20261123notion2';
-import { exportDocument } from './doc-export.js?v=20261123notion2';
+import {annotationSignature,annotationText,drawAnnotations,prepareSmartErase} from './annotation.js?v=20261208-fix1';
+import {openAnnotation} from './annotation-editor.js?v=20261208-fix1';
+import { mountDocEditor } from './doc-editor.js?v=20261208-fix1';
+import { exportDocument } from './doc-export.js?v=20261208-fix1';
 
-import {pickSourceFiles} from './source-import.js?v=20261123docs1';
+import {pickSourceFiles} from './source-import.js?v=20261208-fix1';
 export function mountSpaces(ctx) {
   const { api, el, $, state, renderAll, openListPanel, flashHint, openPluginViewer, base } = ctx;
   const S = { spaces: null, space: null, resource: null, tab: 'comments', activeEntity: null, saveTimer: null, saving: false, conflict: false, comments: [] };
@@ -401,6 +401,8 @@ export function mountSpaces(ctx) {
     const notMember = S.space.isMember === false;
     $('#spacesSub').textContent = (vis ? visLabel(vis) + ' · ' : '') + '成员 ' + (S.space.members || []).length + ' 人 · ' + (notMember ? '你还不是成员，可直接编辑' : '你的角色：' + roleLabel(S.space.role));
     $('#spaceAddMember').hidden = !['owner', 'admin'].includes(S.space.role);
+    const newResBtn = $('#newResourceBtn');
+    if (newResBtn) newResBtn.hidden = !canEdit(S.space);
     const visBtn = $('#spaceVisBtn');
     if (visBtn) {
       visBtn.hidden = !vis || !['owner', 'admin'].includes(S.space.role);
@@ -416,11 +418,18 @@ export function mountSpaces(ctx) {
     renderEditor();
     renderSide();
   }
+  let openSpaceSeq = 0;
+  let openResourceSeq = 0;
   async function openSpace(id, rid) {
+    const seq = ++openSpaceSeq;
+    ++openResourceSeq;
     if (!await flushSave()) return false;
+    if (seq !== openSpaceSeq) return false;
     await clearCanvasFocus();
+    if (seq !== openSpaceSeq) return false;
     const r = await api('/spaces/' + encodeURIComponent(id) + '?full=1');
     const j = await r.json().catch(() => ({}));
+    if (seq !== openSpaceSeq) return false;
     if (!r.ok) { flashHint(j.error || '打不开空间'); return false; }
     S.space = j.space;
     writeLS('ai.lastSpace', id);
@@ -432,8 +441,11 @@ export function mountSpaces(ctx) {
     S.activeEntity = null;
     S.comments = [];
     S.extensions = [];
-    const extP = api('/spaces/' + encodeURIComponent(id) + '/extensions').then((er) => er.json()).then((ej) => { S.extensions = Array.isArray(ej.extensions) ? ej.extensions : []; }).catch(() => {});
-    // 指定了页面（比如从产物面板「存到空间」跳过来）就直接打开那一页
+    const extP = api('/spaces/' + encodeURIComponent(id) + '/extensions').then((er) => er.json()).then((ej) => {
+      if (seq !== openSpaceSeq) return;
+      S.extensions = Array.isArray(ej.extensions) ? ej.extensions : [];
+      if (S.tab === 'apps' && S.sideOpen) renderSide();
+    }).catch(() => {});
     if (rid) { render(); await openResource(rid); }
     else if (j.space.firstResource) {
       S.resource = j.space.firstResource;
@@ -444,9 +456,8 @@ export function mountSpaces(ctx) {
     } else if (j.space.resources && j.space.resources.length) await openResource(j.space.resources[0].id);
     else { S.resource = null; render(); }
     await extP;
-    return true;
+    return seq === openSpaceSeq;
   }
-  /** 从别的视图直接跳到某个空间的某一页 */
   async function openPage(spaceId, rid) {
     if (!await flushSave()) return false;
     state.view = 'spaces';
@@ -455,10 +466,14 @@ export function mountSpaces(ctx) {
     return openSpace(spaceId, rid);
   }
   async function openResource(rid) {
+    const seq = ++openResourceSeq;
+    const spaceSeq = openSpaceSeq;
     if (!await flushSave()) return;
-    if (!S.space) return;
-    const r = await api('/spaces/' + encodeURIComponent(S.space.id) + '/resources/' + encodeURIComponent(rid));
+    if (seq !== openResourceSeq || spaceSeq !== openSpaceSeq || !S.space) return;
+    const sid = S.space.id;
+    const r = await api('/spaces/' + encodeURIComponent(sid) + '/resources/' + encodeURIComponent(rid));
     const j = await r.json().catch(() => ({}));
+    if (seq !== openResourceSeq || spaceSeq !== openSpaceSeq || !S.space || S.space.id !== sid) return;
     if (!r.ok) { flashHint(j.error || '打不开页面'); return; }
     S.resource = j.resource;
     S.comments = [];
@@ -567,7 +582,7 @@ export function mountSpaces(ctx) {
       $('#addBlockBtn').hidden = true;
       return;
     }
-    title.disabled = res.type === 'page' && !canEdit(S.space);
+    title.disabled = !canEdit(S.space);
     title.value = res.title || '';
     const isCanvas = res.type === 'canvas';
     box.classList.toggle('canvas-board', isCanvas);
@@ -614,13 +629,15 @@ export function mountSpaces(ctx) {
     if (!providersP) {
       providersP = api('/ai/providers').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((j) => {
         const fb = [{ id: 'openai', name: 'OpenAI', available: true }];
-        providersCache = j && (Array.isArray(j.image) || Array.isArray(j.text) || Array.isArray(j.prompt))
+        const valid = !!(j && (Array.isArray(j.image) || Array.isArray(j.text) || Array.isArray(j.prompt)));
+        providersCache = valid
           ? {
               image: Array.isArray(j.image) && j.image.length ? j.image : fb,
               text: Array.isArray(j.text) && j.text.length ? j.text : fb,
               prompt: Array.isArray(j.prompt) && j.prompt.length ? j.prompt : fb,
             }
           : { image: fb, text: fb, prompt: fb, fallback: true };
+        if (!valid) providersP = null;
         return providersCache;
       });
     }
@@ -638,6 +655,12 @@ export function mountSpaces(ctx) {
       return s.replace(/^gpt-/i, 'GPT-').replace(/-sol$/i, ' Sol').replace(/-terra$/i, ' Terra').replace(/-luna$/i, ' Luna').replace(/-astra$/i, ' Astra');
     }
     return s;
+  };
+  const defaultProviderPick = (kind) => {
+    const list = (providersCache && !providersCache.fallback && providersCache[kind]) || [];
+    const def = list.find((x) => x.default && x.available !== false) || list.find((x) => x.available !== false) || list[0];
+    if (!def) return { provider: 'openai', model: '' };
+    return { provider: def.id, model: def.defaultModel || (def.models && def.models[0]) || '' };
   };
   const defaultPromptPick = () => {
     const list = (providersCache && providersCache.prompt) || [];
@@ -775,6 +798,8 @@ export function mountSpaces(ctx) {
   function renderCanvas(box, res) {
     const ac = new AbortController();
     const on = (t, ev, fn, opt) => t.addEventListener(ev, fn, { signal: ac.signal, ...(opt || {}) });
+    const editable = () => !!(S.space && canEdit(S.space));
+    box.classList.toggle('ro', !editable());
     const ents = () => S.resource.entities || (S.resource.entities = []);
     const edges = () => S.resource.edges || (S.resource.edges = []);
     for (const e of ents()) normPayload(e);
@@ -807,7 +832,8 @@ export function mountSpaces(ctx) {
     const bar = el('div', 'cv-cardbar');
     const tools = el('div', 'cv-tools');
     const empty = el('div', 'cv-empty');
-    empty.innerHTML = '双击空白处新建卡片<br>或用下方工具条添加';
+    if (editable()) empty.innerHTML = '双击空白处新建卡片<br>或用下方工具条添加';
+    else empty.textContent = '画布还是空的';
     const help = el('button', 'cv-help', '? 操作说明');
     help.type = 'button';
     help.title = '画布操作说明';
@@ -881,18 +907,30 @@ export function mountSpaces(ctx) {
     }
 
     /* 撤销 / 重做：整块快照 */
-    function snap() { return { ents: ents().map((e) => ({ k: keyOf(e), payload: { ...e.payload } })), edges: edges().map((x) => ({ ...x })) }; }
+    function snap() { return { ents: ents().map((e) => ({ k: keyOf(e), payload: structuredClone(e.payload) })), edges: edges().map((x) => ({ ...x })) }; }
     function pushUndo(s) { hist.undo.push(s); if (hist.undo.length > 80) hist.undo.shift(); hist.redo.length = 0; }
     function restore(s) {
+      if (!editable()) return;
       const cur = new Map(ents().map((e) => [keyOf(e), e]));
       const remap = {};
       const next = [];
       for (const it of s.ents) {
         const k = resolveKey(it.k);
         let e = cur.get(k);
-        if (!e) { e = { id: '', payload: { ...it.payload }, revision: 0 }; remap[k] = keyOf(e); cvAlias.set(k, keyOf(e)); }
-        else e.payload = { ...it.payload };
+        if (!e) { e = { id: '', payload: structuredClone(it.payload), revision: 0 }; remap[k] = keyOf(e); cvAlias.set(k, keyOf(e)); }
+        else e.payload = structuredClone(it.payload);
         next.push(e);
+      }
+      if (Object.keys(remap).length) {
+        for (const e of next) {
+          if (!e.payload.refPurposes) continue;
+          const nextPurposes = {};
+          for (const [rk, rv] of Object.entries(e.payload.refPurposes)) {
+            const resolved = resolveKey(rk);
+            nextPurposes[remap[resolved] || resolved] = rv;
+          }
+          e.payload.refPurposes = nextPurposes;
+        }
       }
       S.resource.entities = next;
       S.resource.edges = s.edges.map((x) => ({ ...x, from: remap[resolveKey(x.from)] || resolveKey(x.from), to: remap[resolveKey(x.to)] || resolveKey(x.to) }));
@@ -900,8 +938,8 @@ export function mountSpaces(ctx) {
       rebuild();
       scheduleSave();
     }
-    function undo() { if (!hist.undo.length) { flashHint('没有可撤销的操作'); return; } hist.redo.push(snap()); restore(hist.undo.pop()); }
-    function redo() { if (!hist.redo.length) return; hist.undo.push(snap()); restore(hist.redo.pop()); }
+    function undo() { if (!editable()) return; if (!hist.undo.length) { flashHint('没有可撤销的操作'); return; } hist.redo.push(snap()); restore(hist.undo.pop()); }
+    function redo() { if (!editable()) return; if (!hist.redo.length) return; hist.undo.push(snap()); restore(hist.redo.pop()); }
 
     /* 卡片 */
     const byKey = (k) => ents().find((e) => keyOf(e) === resolveKey(k));
@@ -1020,6 +1058,7 @@ export function mountSpaces(ctx) {
         ta.dataset.rev = String(e.revision || 0);
         ta.placeholder = p.type === 'file' ? ('文件：' + (p.ref || '未命名')) : '双击输入文字';
         on(ta, 'input', () => {
+          if (!editable()) return;
           e.payload = { ...e.payload, text: ta.value };
           if (ta.scrollHeight > ta.clientHeight + 1 && e.payload.h < CV.MAXH) {
             e.payload.h = clamp(e.payload.h + (ta.scrollHeight - ta.clientHeight) + 4, CV.MINH, CV.MAXH);
@@ -1099,6 +1138,12 @@ export function mountSpaces(ctx) {
       if (p.type === 'ai-image') return p.mode === 'edit' || ins.some((i) => i.type === 'image') ? '改图' : '生图';
       return p.mode === 'edit' ? '改文' : '生文';
     }
+    let aiOutDown = null;
+    on(box, 'pointerup', (ev) => {
+      if (aiOutDown && Math.hypot(ev.clientX - aiOutDown.x, ev.clientY - aiOutDown.y) < 3 && aiOutDown.card.isConnected) aiOutDown.toggle.click();
+      aiOutDown = null;
+    });
+    on(box, 'pointercancel', () => { aiOutDown = null; });
     function buildAiNode(e, card) {
       const p = e.payload;
       const kind = p.type === 'ai-image' ? 'image' : 'text';
@@ -1125,7 +1170,7 @@ export function mountSpaces(ctx) {
       ta.readOnly = true;
       ta.dataset.eid = e.id || '';
       ta.placeholder = kind === 'image' ? '双击写需求，比如：一只在雨里打伞的柴犬，水彩风' : '双击写要求，比如：把连进来的要点整理成一段介绍';
-      on(ta, 'input', () => { e.payload = { ...e.payload, text: ta.value }; scheduleSave(); });
+      on(ta, 'input', () => { if (!editable()) return; e.payload = { ...e.payload, text: ta.value }; scheduleSave(); });
       on(ta, 'blur', () => stopEdit());
       on(ta, 'keydown', (ev) => {
         if (ev.key === 'Escape') { ev.preventDefault(); ta.blur(); box.focus({ preventScroll: true }); }
@@ -1137,7 +1182,7 @@ export function mountSpaces(ctx) {
         const b = el('button', 'an-pre', c.replace(/(这段文字|成三条要点|成一段完整的介绍|这张图片|，画质更高)$/, ''));
         b.type = 'button'; b.title = c;
         if (c === '按图上的标注修改') b.textContent = '按标注修改';
-        b.addEventListener('click', () => { const cur = byKey(card.dataset.key); if (!cur) return; const s0 = snap(); cur.payload = { ...cur.payload, text: c }; ta.value = c; pushUndo(s0); scheduleSave(); });
+        b.addEventListener('click', () => { if (!editable()) return; const cur = byKey(card.dataset.key); if (!cur) return; const s0 = snap(); cur.payload = { ...cur.payload, text: c }; ta.value = c; pushUndo(s0); scheduleSave(); });
         chips.append(b);
       }
       const ins = el('div', 'an-inputs');
@@ -1158,18 +1203,14 @@ export function mountSpaces(ctx) {
         card._controlsOpen = !card._controlsOpen;
         renderAiNode(e);
       };
-      let point;
-      out.addEventListener('pointerdown', ev => {
-        if (kind==='image' && ev.button===0 && e.payload.url) point={x:ev.clientX,y:ev.clientY};
+      out.addEventListener('pointerdown', (ev) => {
+        if (kind === 'image' && ev.button === 0 && e.payload.url) aiOutDown = { x: ev.clientX, y: ev.clientY, card, toggle };
       });
-      on(box, 'pointerup', ev => {
-        if (point && Math.hypot(ev.clientX-point.x,ev.clientY-point.y)<3 && card.isConnected) toggle.click();
-        point=null;
-      });
-      on(ta, 'pointerdown', ev => { ev.stopPropagation(); if (ta.readOnly) startEdit(keyOf(e)); });
+      on(ta, 'pointerdown', (ev) => { ev.stopPropagation(); if (editable() && ta.readOnly) startEdit(keyOf(e)); });
       const pmBtn = settings.querySelector('.an-prompt-model');
       if (pmBtn) pmBtn.addEventListener('click', async (ev) => {
         ev.stopPropagation();
+        if (!editable()) return;
         const pv = await loadProviders();
         const cur = byKey(card.dataset.key); if (!cur) return;
         const list = pv.prompt || [];
@@ -1192,6 +1233,7 @@ export function mountSpaces(ctx) {
       });
       prov.addEventListener('click', async (ev) => {
         ev.stopPropagation();
+        if (!editable()) return;
         const pv = await loadProviders();
         const cur = byKey(card.dataset.key); if (!cur) return;
         const list = pv[kind] || [];
@@ -1205,6 +1247,7 @@ export function mountSpaces(ctx) {
       const szBtn = settings.querySelector('.an-size');
       if (szBtn) szBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
+        if (!editable()) return;
         const cur = byKey(card.dataset.key); if (!cur) return;
         const now = cur.payload.size || '1024x1024';
         popMenu(szBtn, SIZES.map(([v, t]) => ({ label: t, sub: v.replace('x', ' × '), on: v === now, onClick: () => { const s0 = snap(); cur.payload = { ...cur.payload, size: v }; pushUndo(s0); renderAiNode(cur); scheduleSave(); } })));
@@ -1231,18 +1274,28 @@ export function mountSpaces(ctx) {
       toggle.setAttribute('aria-expanded', String(!has || !!card._controlsOpen));
       card.querySelector('.an-controls').hidden = has && !card._controlsOpen;
       card.querySelector('.an-title').textContent = has && p.text ? p.text.split('\n')[0].slice(0,32) : aiTitle(p, ins);
+      const canModify = editable();
       const pm = card.querySelector('.an-prompt-model');
       if (pm) {
         const def = defaultPromptPick();
         const pmModel = p.promptModel || def.model;
         const pmProv = p.promptProvider || def.provider;
         pm.textContent = '写词: ' + (formatCanvasModel(pmModel) || providerName('prompt', pmProv)) + ' ▾';
+        pm.disabled = !canModify;
       }
-      card.querySelector('.an-prov').textContent = (formatCanvasModel(p.model) || providerName(kind, p.provider)) + ' ▾';
+      const provBtn = card.querySelector('.an-prov');
+      provBtn.textContent = (formatCanvasModel(p.model) || providerName(kind, p.provider)) + ' ▾';
+      provBtn.disabled = !canModify;
       const sz = card.querySelector('.an-size');
-      if (sz) sz.textContent = ((SIZES.find((x) => x[0] === (p.size || '1024x1024')) || SIZES[0])[1]) + ' ▾';
+      if (sz) {
+        sz.textContent = ((SIZES.find((x) => x[0] === (p.size || '1024x1024')) || SIZES[0])[1]) + ' ▾';
+        sz.disabled = !canModify;
+      }
+      const chipsBox = card.querySelector('.an-chips');
+      if (chipsBox) chipsBox.hidden = !canModify;
       const run = card.querySelector('.an-run');
-      run.disabled = running;
+      run.hidden = !canModify;
+      run.disabled = running || !canModify;
       run.textContent = running ? '生成中…' : (p.url || p.output ? '重新生成' : '生成');
       run.title = 'Ctrl + Enter 也能生成';
       const ta = card.querySelector('.an-ins');
@@ -1271,12 +1324,18 @@ export function mountSpaces(ctx) {
           const thumb = el('button','an-ref-preview');
           thumb.type = 'button'; thumb.title = '查看参考图'; thumb.append(im);
           thumb.onclick = () => openPreview([{url:i.url,title:'参考图'}],0);
+          input.readOnly = !canModify;
           input.onpointerdown = ev => ev.stopPropagation();
           input.onkeydown = ev => ev.stopPropagation();
           input.oninput = () => {
-            const key=resolveKey(input.dataset.from);
-            if (input.value.trim()) e.payload.refPurposes = {...e.payload.refPurposes,[key]:input.value};
-            else if (e.payload.refPurposes) delete e.payload.refPurposes[key];
+            if (!editable()) return;
+            const key = resolveKey(input.dataset.from);
+            if (input.value.trim()) e.payload = { ...e.payload, refPurposes: { ...e.payload.refPurposes, [key]: input.value } };
+            else if (e.payload.refPurposes && Object.hasOwn(e.payload.refPurposes, key)) {
+              const nextPurposes = { ...e.payload.refPurposes };
+              delete nextPurposes[key];
+              e.payload = { ...e.payload, refPurposes: nextPurposes };
+            }
             scheduleSave();
           };
           row.append(thumb,input); insBox.append(row);
@@ -1307,14 +1366,16 @@ export function mountSpaces(ctx) {
       history.onclick = () => generationHistory(e);
       acts.append(history);
       if (has && !running) {
-        const keep = el('button', 'an-mini', '存为新卡片'); keep.type = 'button';
-        keep.addEventListener('click', () => saveNodeResult(k));
-        acts.append(keep);
-        const src = kind === 'text' && p.mode === 'edit' ? ins.find((i) => i.type === 'text') : null;
-        if (src) {
-          const rp = el('button', 'an-mini', '替换原卡片'); rp.type = 'button';
-          rp.addEventListener('click', () => replaceSource(k, src.from));
-          acts.append(rp);
+        if (canModify) {
+          const keep = el('button', 'an-mini', '存为新卡片'); keep.type = 'button';
+          keep.addEventListener('click', () => saveNodeResult(k));
+          acts.append(keep);
+          const src = kind === 'text' && p.mode === 'edit' ? ins.find((i) => i.type === 'text') : null;
+          if (src) {
+            const rp = el('button', 'an-mini', '替换原卡片'); rp.type = 'button';
+            rp.addEventListener('click', () => replaceSource(k, src.from));
+            acts.append(rp);
+          }
         }
         if (p.ranAt) {
           const metaParts = [];
@@ -1391,17 +1452,20 @@ export function mountSpaces(ctx) {
             copy.onclick=async()=>{await navigator.clipboard.writeText(item.usedPrompt); flashHint('已复制这次的提示词');};
             actions.append(copy);
           }
-          const cont=el('button','an-mini','从此版本继续'); cont.type='button';
-          cont.onclick=()=>{
-            if(cv!==st) {dlg.close();return;}
-            const source=e.payload;
-            const at=freeSpot(source.x+source.w+60,source.y,280,220,true);
-            const material=item.url ? {type:'image',url:item.url,text:(item.instruction || '').slice(0,200)} : {type:'ai-text',output:item.text || '',text:item.instruction || '',usedPrompt:item.usedPrompt || ''};
-            const next=addCard({...material,w:280,h:220},at.x,at.y);
-            createAiNode(item.url?'ai-image':'ai-text','edit',null,keyOf(next),'');
-            dlg.close();
-          };
-          actions.append(cont); record.append(actions); detail.append(record);
+          if (editable()) {
+            const cont=el('button','an-mini','从此版本继续'); cont.type='button';
+            cont.onclick=()=>{
+              if(cv!==st || !editable()) {dlg.close();return;}
+              const source=e.payload;
+              const at=freeSpot(source.x+source.w+60,source.y,280,220,true);
+              const material=item.url ? {type:'image',url:item.url,text:(item.instruction || '').slice(0,200)} : {type:'ai-text',output:item.text || '',text:item.instruction || '',usedPrompt:item.usedPrompt || ''};
+              const next=addCard({...material,w:280,h:220},at.x,at.y);
+              if (next) createAiNode(item.url?'ai-image':'ai-text','edit',null,keyOf(next),'');
+              dlg.close();
+            };
+            actions.append(cont);
+          }
+          record.append(actions); detail.append(record);
         }
         applyZoom();
       }
@@ -1468,6 +1532,7 @@ export function mountSpaces(ctx) {
       return n;
     }
     async function runNode(k0) {
+      if (!editable()) return;
       const e = byKey(k0);
       if (!e) return;
       const k = keyOf(e), p = e.payload;
@@ -1486,15 +1551,27 @@ export function mountSpaces(ctx) {
         await localizeInputs(e);
         if (!await flushSave() || !e.id || cv !== st) throw new Error('画布尚未保存，未开始生成');
         ins = nodeInputs(e);
+        const curP = e.payload;
+        const curInstruction = (curP.text || '').trim();
+        const defPrompt = defaultPromptPick();
+        let reqModel = curP.model || undefined;
+        if (kind === 'image' && reqModel && providersCache && !providersCache.fallback && Array.isArray(providersCache.image)) {
+          const provId = curP.provider || 'openai';
+          const provObj = providersCache.image.find((x) => x.id === provId);
+          const allowed = provObj && Array.isArray(provObj.models) && provObj.models.length
+            ? provObj.models
+            : providersCache.image.flatMap((x) => (Array.isArray(x.models) ? x.models : []));
+          if (allowed.length && !allowed.includes(reqModel)) reqModel = undefined;
+        }
         const r = await api('/spaces/' + encodeURIComponent(sid) + '/resources/' + encodeURIComponent(rid) + '/generate', {
           method: 'POST', timeout: 240000,
           body: {
-            nodeId: e.id, kind, mode: p.mode || 'gen', instruction,
-            inputs: ins.map((i) => (i.type === 'text' ? { type: 'text', text: String(i.text).slice(0, 8000) } : { type: 'image', url: i.url, purpose:e.payload.refPurposes?.[i.from] || '' })),
-            provider: p.provider || 'openai', model: p.model || undefined,
-            promptProvider: kind === 'image' ? (p.promptProvider || undefined) : undefined,
-            promptModel: kind === 'image' ? (p.promptModel || undefined) : undefined,
-            size: kind === 'image' ? (p.size || '1024x1024') : undefined,
+            nodeId: e.id, kind, mode: curP.mode || 'gen', instruction: curInstruction,
+            inputs: ins.map((i) => (i.type === 'text' ? { type: 'text', text: String(i.text).slice(0, 8000) } : { type: 'image', url: i.url, purpose: curP.refPurposes?.[i.from] || '' })),
+            provider: curP.provider || 'openai', model: reqModel,
+            promptProvider: kind === 'image' ? (curP.promptProvider || defPrompt.provider || undefined) : undefined,
+            promptModel: kind === 'image' ? (curP.promptModel || defPrompt.model || undefined) : undefined,
+            size: kind === 'image' ? (curP.size || '1024x1024') : undefined,
           },
         });
         j = await r.json().catch(() => ({}));
@@ -1528,6 +1605,7 @@ export function mountSpaces(ctx) {
       scheduleSave();
     }
     function saveNodeResult(k) {
+      if (!editable()) return;
       const e = byKey(k);
       if (!e) return;
       const p = e.payload;
@@ -1535,10 +1613,12 @@ export function mountSpaces(ctx) {
       const n = p.type === 'ai-image'
         ? addCard({ type: 'image', url: p.url, text: (p.usedPrompt || '').slice(0, 200), w: 300, h: 220 }, x, y)
         : addCard({ text: (p.output || '').slice(0, 4000), w: 280, h: clamp(Math.ceil((p.output || '').length / 18) * 22 + 40, 100, CV.MAXH) }, x, y);
+      if (!n) return;
       edges().push({ from: k, to: keyOf(n) });
       refresh(); scheduleSave();
     }
     function replaceSource(k, srcKey) {
+      if (!editable()) return;
       const e = byKey(k), src = byKey(srcKey);
       if (!e || !src || !e.payload.output) return;
       const s0 = snap();
@@ -1566,6 +1646,7 @@ export function mountSpaces(ctx) {
       return { x: left ? at.x - w : at.x, y: at.y - Math.min(40, h / 2) };
     }
     function createAiNode(type, mode, at, fromKey, text, exact) {
+      if (!editable()) return null;
       const w = 320, h = type === 'ai-image' ? 470 : 420;
       let x = at ? at.x - w / 2 : 0, y = at ? at.y - 60 : 0;
       const src = fromKey ? byKey(fromKey) : null;
@@ -1575,12 +1656,15 @@ export function mountSpaces(ctx) {
         else if (!at) { const c = viewCenter(); x = c.x - w / 2; y = c.y - h / 2; }
         ({ x, y } = freeSpot(x, y, w, h, !!src));
       }
-      const n = addCard({ type, mode, text: text || '', w, h, provider: 'openai', color: '' }, x, y);
+      const pick = defaultProviderPick(type === 'ai-image' ? 'image' : 'text');
+      const n = addCard({ type, mode, text: text || '', w, h, provider: pick.provider, ...(pick.model ? { model: pick.model } : {}), color: '' }, x, y);
+      if (!n) return null;
       if (src) { edges().push({ from: keyOf(src), to: keyOf(n) }); refresh(); scheduleSave(); }
       setTimeout(() => startEdit(keyOf(n)), 0);
       return n;
     }
     function aiMenuForSelection(anchor) {
+      if (!editable()) return;
       const items = [...st.sel].map(byKey).filter(Boolean);
       const one = items.length === 1 ? items[0] : null;
       const t = one && one.payload.type;
@@ -1618,6 +1702,7 @@ export function mountSpaces(ctx) {
     }
     /* ---------------- 拖线到空白处的「要做什么」 ---------------- */
     function linkMenu(src, at, screen, onClose) {
+      if (!editable()) { if (onClose) onClose(); return; }
       const k = keyOf(src);
       const img = imageOfCard(src), txt = textOfCard(src).trim();
       const t = src.payload.type;
@@ -1662,11 +1747,13 @@ export function mountSpaces(ctx) {
     const srcOf = (p) => (SEARCH_SOURCES.some((x) => x[0] === p.provider) ? p.provider : 'commons');
     const lastSource = () => { const v = readLS('ai.searchSource'); return SEARCH_SOURCES.some((x) => x[0] === v) ? v : 'openverse'; };
     function createSearchNode(at, src, query) {
+      if (!editable()) return null;
       const w = 620, h = 465;
       let pos;
       if (src && at) pos = dropPlace(at, src, w, h);
       else { const c = at || viewCenter(); pos = freeSpot(c.x - w / 2, c.y - h / 2, w, h, false); }
       const n = addCard({ type: 'img-search', text: query || '', w, h, provider: lastSource(), results: [], picked: -1 }, pos.x, pos.y);
+      if (!n) return null;
       if (src) { edges().push({ from: keyOf(src), to: keyOf(n) }); refresh(); scheduleSave(); }
       if (query) setTimeout(() => runSearch(keyOf(n)), 0); else setTimeout(() => startEdit(keyOf(n)), 0);
       return n;
@@ -1686,7 +1773,7 @@ export function mountSpaces(ctx) {
       ta.readOnly = true;
       ta.rows = 1;
       ta.placeholder = '双击输入关键词，比如：Nalanda stupa';
-      on(ta, 'input', () => { const cur = byKey(card.dataset.key); if (cur) { cur.payload = { ...cur.payload, text: ta.value.replace(/\n/g, ' ') }; scheduleSave(); } });
+      on(ta, 'input', () => { if (!editable()) return; const cur = byKey(card.dataset.key); if (cur) { cur.payload = { ...cur.payload, text: ta.value.replace(/\n/g, ' ') }; scheduleSave(); } });
       on(ta, 'blur', () => stopEdit());
       on(ta, 'keydown', (ev) => {
         if (ev.key === 'Escape') { ev.preventDefault(); ta.blur(); box.focus({ preventScroll: true }); }
@@ -1702,13 +1789,13 @@ export function mountSpaces(ctx) {
         ev.stopPropagation();
         const cur = byKey(card.dataset.key); if (!cur) return;
         const i = Number(item.dataset.i);
-        // 双击的两下单击会把选中切换两次，这里把它定在这一张上
-        if (cur.payload.picked !== i) { cur.payload = { ...cur.payload, picked: i }; renderSearchNode(cur); refresh({ keepEdges: true }); scheduleSave(); }
+        if (editable() && cur.payload.picked !== i) { cur.payload = { ...cur.payload, picked: i }; renderSearchNode(cur); refresh({ keepEdges: true }); scheduleSave(); }
         previewCard(cur, i);
       });
       card.append(wrap);
       prov.addEventListener('click', (ev) => {
         ev.stopPropagation();
+        if (!editable()) return;
         const cur = byKey(card.dataset.key); if (!cur) return;
         popMenu(prov, SEARCH_SOURCES.map(([v, t, sub]) => ({ label: t, sub, on: srcOf(cur.payload) === v, onClick: () => { writeLS('ai.searchSource', v); if (srcOf(cur.payload) === v) return; const s0 = snap(); cur.payload = { ...cur.payload, provider: v }; pushUndo(s0); renderSearchNode(cur); scheduleSave(); } })));
       });
@@ -1718,8 +1805,8 @@ export function mountSpaces(ctx) {
         if (cur) { frameSearch(cur, true); box.focus({ preventScroll: true }); }
       });
       run.addEventListener('click', (ev) => { ev.stopPropagation(); runSearch(card.dataset.key); });
-      // 结果：点一下选中，按住拖到画布上就拿出来
       on(grid, 'pointerdown', (ev) => {
+        if (!editable()) return;
         const item = ev.target.closest('.sn-item');
         if (!item || ev.button !== 0) return;
         ev.preventDefault();
@@ -1752,9 +1839,13 @@ export function mountSpaces(ctx) {
       const running = st.running.has(k), err = st.errors.get(k);
       const list = Array.isArray(p.results) ? p.results : [];
       const src = srcOf(p);
-      card.querySelector('.an-prov').textContent = SEARCH_SOURCES.find((x) => x[0] === src)[1] + ' ▾';
+      const canModify = editable();
+      const provBtn = card.querySelector('.an-prov');
+      provBtn.textContent = SEARCH_SOURCES.find((x) => x[0] === src)[1] + ' ▾';
+      provBtn.disabled = !canModify;
       const run = card.querySelector('.an-run');
-      run.disabled = running;
+      run.hidden = !canModify;
+      run.disabled = running || !canModify;
       run.textContent = running ? '搜索中…' : (list.length ? '重新搜索' : '搜索');
       card.querySelector('.sn-fit').hidden = !list.length;
       const ta = card.querySelector('.an-ins');
@@ -1802,6 +1893,7 @@ export function mountSpaces(ctx) {
       }
     }
     async function runSearch(k0) {
+      if (!editable()) return;
       const e = byKey(k0);
       if (!e) return;
       const k = keyOf(e), p = e.payload;
@@ -1866,6 +1958,7 @@ export function mountSpaces(ctx) {
     }
     /** 把搜到的第 i 张图拿到画布上：先用原链接放卡，再在后台复制进空间 */
     function takeResult(node, i, at) {
+      if (!editable()) return null;
       const r = (node.payload.results || [])[i];
       if (!r) return null;
       const w = 260, h = r.w && r.h ? clamp(Math.round(w * r.h / r.w), CV.MINH, CV.MAXH) : 200;
@@ -1873,6 +1966,7 @@ export function mountSpaces(ctx) {
       const src0 = /^https?:\/\//i.test(r.source || '') ? String(r.source).slice(0, 500) : '';
       const cap = (r.title || '') + (r.author ? (r.title ? ' · ' : '') + '摄影 ' + r.author : '');
       const n = addCard({ type: 'image', url: url0, text: cap.slice(0, 200), w, h, source: src0, ref: src0.length <= 200 ? src0 : '' }, at.x - w / 2, at.y - h / 2);
+      if (!n) return null;
       edges().push({ from: keyOf(node), to: keyOf(n) });
       refresh(); scheduleSave();
       const nk = keyOf(n), sid = S.space.id, rid = res.id;
@@ -1890,12 +1984,14 @@ export function mountSpaces(ctx) {
 
     /* ---------------- 标注节点 ---------------- */
     function createAnnot(src, at) {
+      if (!editable()) return null;
       const url = imageOfCard(src);
       if (!url) { flashHint('这张卡里没有图片'); return null; }
       const ar = clamp(ratioOfCard(src), 0.1, 10);
       const w = 380, h = clamp(Math.round(w * ar) + 64, 160, CV.MAXH);
       const pos = at ? dropPlace(at, src, w, h) : freeSpot(src.payload.x + src.payload.w + 80, src.payload.y, w, h, true);
       const n = addCard({ type: 'annot', src: url, ar, annots: [], url: '', text: '', w, h }, pos.x, pos.y);
+      if (!n) return null;
       edges().push({ from: keyOf(src), to: keyOf(n) });
       refresh(); scheduleSave();
       if (/^https?:\/\//i.test(url)) {
@@ -1917,6 +2013,7 @@ export function mountSpaces(ctx) {
       const ic = el('span', 'an-ic'); ic.innerHTML = AI_ICON.pen;
       const cnt = el('span', 'an-chip ann-count');
       const ed = el('button', 'an-run an-ui'); ed.type = 'button'; ed.textContent = '编辑标注';
+      ed.hidden = !editable();
       head.append(ic, el('span', 'an-title', '标注'), el('span', 'an-gap'), cnt, ed);
       const stage = el('div', 'ann-stage');
       const boxEl = el('div', 'ann-box');
@@ -1927,7 +2024,7 @@ export function mountSpaces(ctx) {
       const foot = el('div', 'an-inputs ann-foot');
       wrap.append(head, stage, foot);
       card.append(wrap);
-      ed.addEventListener('click', (ev) => { ev.stopPropagation(); openAnnotEditor(card.dataset.key); });
+      ed.addEventListener('click', (ev) => { ev.stopPropagation(); if (!editable()) return; openAnnotEditor(card.dataset.key); });
       renderAnnotNode(e);
     }
     function renderAnnotNode(e) {
@@ -1951,7 +2048,7 @@ export function mountSpaces(ctx) {
         if (!p.url && list.some(a => a.v === 2 && (a.t === 'magnifier' || /^(filter|erase)/.test(a.t)))) {
           loadImageBlob(p.src).then(blob => createImageBitmap(blob)).then(async image => {
             try {
-              const patches = await prepareSmartErase(image,list,ar);
+              const patches = await prepareSmartErase(image, list, ar, p.src);
               if (card._annSig === sig) {
                 drawAnnotations(surface, image, list, ar, patches);
                 img.style.visibility = 'hidden';
@@ -1987,9 +2084,13 @@ export function mountSpaces(ctx) {
     async function toPng(blob) {
       if (blob.type === 'image/png') return blob;
       const bmp = await createImageBitmap(blob);
-      const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
-      c.getContext('2d').drawImage(bmp, 0, 0);
-      return await new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('转换失败'))), 'image/png'));
+      try {
+        const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+        c.getContext('2d').drawImage(bmp, 0, 0);
+        return await new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(new Error('转换失败'))), 'image/png'));
+      } finally {
+        bmp.close();
+      }
     }
     /** 把图像放进系统剪贴板（浏览器只认 PNG，其他格式先转换） */
     function copyImageOut(u, say) {
@@ -2092,7 +2193,7 @@ export function mountSpaces(ctx) {
         const k = keyOf(e);
         openPreview(rs.map((r) => ({ url: r.url, thumb: r.thumb, title: (r.title || '') + (r.author ? ' · 摄影 ' + r.author : ''), source: r.source, prompt: r.title || '', promptLabel: '复制图片说明' })),
           i != null ? i : (p.picked >= 0 ? p.picked : 0),
-          { take: (j) => { const cur = byKey(k); if (cur) takeResult(cur, j, { x: cur.payload.x + cur.payload.w + 170, y: cur.payload.y + 130 }); } });
+          editable() ? { take: (j) => { const cur = byKey(k); if (cur) takeResult(cur, j, { x: cur.payload.x + cur.payload.w + 170, y: cur.payload.y + 130 }); } } : undefined);
         return;
       }
       const u = imageOfCard(e);
@@ -2115,8 +2216,9 @@ export function mountSpaces(ctx) {
         }
       }
       const asImage = p.type === 'text' && pastedLink(p.text, true);
-      if (!multi && (asImage || (p.type === 'image' && p.url))) {
+      if (editable() && !multi && (asImage || (p.type === 'image' && p.url))) {
         items.push({ label: asImage ? '切换为图片' : '切换为文字', onClick: () => {
+          if (!editable()) return;
           const before = snap();
           if (asImage) Object.assign(p, { ...asImage, url: (p.originalUrl === asImage.url || p.pastedText === p.text) && p.url?.startsWith('/files/') ? p.url : asImage.url, originalUrl: p.pastedText===p.text && p.originalUrl ? p.originalUrl : asImage.url }, { source: asImage.source || (asImage.url === p.url || p.pastedText===p.text ? p.source : ''), type: 'image', pastedText: p.text, text: '' });
           else Object.assign(p, { type: 'text', text: p.pastedText || p.url });
@@ -2132,18 +2234,19 @@ export function mountSpaces(ctx) {
         if (src) items.push({ label: '原图页面', onClick: () => window.open(src, '_blank', 'noopener,noreferrer') });
         if (p.type==='image' && /^https?:\/\//i.test(p.originalUrl) && p.originalUrl!==src) items.push({label:'打开网站原图',onClick:()=>window.open(p.originalUrl,'_blank','noopener,noreferrer')});
       }
-      items.push({ label: '创建副本', sub: 'Ctrl+D', onClick: () => duplicate() });
-      items.push({ label: '删除', sub: 'Delete', onClick: () => deleteSelected() });
+      if (editable()) {
+        items.push({ label: '创建副本', sub: 'Ctrl+D', onClick: () => duplicate() });
+        items.push({ label: '删除', sub: 'Delete', onClick: () => deleteSelected() });
+      }
       popMenu(pt, items);
     }
-    /** 搜图节点里某一张结果的右键菜单 */
     function searchItemMenu(e, i, pt) {
       const r = (e.payload.results || [])[i];
       if (!r) return;
       const k = keyOf(e);
       const items = [
         { label: '看大图', sub: '双击', onClick: () => previewCard(e, i) },
-        { label: '拿到画布上', onClick: () => { const cur = byKey(k); if (cur) takeResult(cur, i, { x: cur.payload.x + cur.payload.w + 170, y: cur.payload.y + 130 }); } },
+        ...(editable() ? [{ label: '拿到画布上', onClick: () => { const cur = byKey(k); if (cur) takeResult(cur, i, { x: cur.payload.x + cur.payload.w + 170, y: cur.payload.y + 130 }); } }] : []),
         { label: '复制图像', sub: 'Ctrl+Shift+C', onClick: () => copyImageOut(r.url) },
       ];
       if (r.title) items.push({ label: '复制图片说明', onClick: () => navigator.clipboard.writeText(r.title).then(() => flashHint('已复制图片说明')).catch(() => flashHint('复制失败')) });
@@ -2175,7 +2278,7 @@ export function mountSpaces(ctx) {
       const W = Math.round(bmp.width * scale), H = Math.round(bmp.height * scale);
       const cnv = document.createElement('canvas'); cnv.width = W; cnv.height = H;
       try {
-        const patches = await prepareSmartErase(bmp, p.annots, H / W);
+        const patches = await prepareSmartErase(bmp, p.annots, H / W, p.src);
         drawAnnotations(cnv, bmp, p.annots, H / W, patches);
       } finally { bmp.close(); }
       const png = await new Promise((ok) => cnv.toBlob(ok, 'image/png'));
@@ -2185,6 +2288,7 @@ export function mountSpaces(ctx) {
       return { url: j.url, ar: H / W };
     }
     function openAnnotEditor(k0) {
+      if (!editable()) return;
       const e = byKey(k0);
       if (!e || e.payload.type !== 'annot') return;
       const k = keyOf(e);
@@ -2193,6 +2297,7 @@ export function mountSpaces(ctx) {
         items: e.payload.annots || [], el,
         readImage: async () => createImageBitmap(await loadImageBlob(e.payload.src)),
         save: async (annots, ar) => {
+          if (!editable()) return;
           const node = byKey(k);
           if (!node) return;
           const before = snap();
@@ -2502,6 +2607,7 @@ export function mountSpaces(ctx) {
     }
     /** 连线文字：在连线中间就地编辑，Enter 保存，Esc 取消，点别处也保存 */
     function editEdgeLabel(i) {
+      if (!editable()) return;
       const ed = edges()[i];
       const mid = (st.edgeMids || [])[i];
       if (!ed || !mid) return;
@@ -2546,8 +2652,15 @@ export function mountSpaces(ctx) {
         const b = el('button', 'cm-item' + (it.on ? ' on' : ''));
         b.type = 'button';
         b.setAttribute('role', 'menuitem');
-        b.innerHTML = (it.html || '') + '<span>' + it.label + '</span>' + (it.sub ? '<em>' + it.sub + '</em>' : '');
-        if (it.style) b.querySelector('span').style.cssText = it.style;
+        if (it.html) {
+          const tpl = document.createElement('template');
+          tpl.innerHTML = it.html;
+          b.append(tpl.content);
+        }
+        const lbl = el('span', null, it.label != null ? String(it.label) : '');
+        if (it.style) lbl.style.cssText = it.style;
+        b.append(lbl);
+        if (it.sub) b.append(el('em', null, String(it.sub)));
         b.addEventListener('click', (ev) => { ev.stopPropagation(); closeMenu(); it.onClick(); });
         b.addEventListener('keydown', (ev) => {
           const all = [...m.querySelectorAll('.cm-item')], i = all.indexOf(b);
@@ -2631,6 +2744,7 @@ export function mountSpaces(ctx) {
       return true;
     };
     async function nameSection(list, oldId) {
+      if (!editable()) return;
       const got = await ask({title:oldId?'分区改名':'建立分区',fields:[{name:'name',label:'分区名',maxLength:100,value:oldId?list[0].payload.sectionName:''}],validate:v=>v.name.trim()?'':'请填写分区名'});
       if (!got || cv!==st) return;
       const s=snap(), id=oldId || crypto.randomUUID();
@@ -2645,6 +2759,7 @@ export function mountSpaces(ctx) {
       flashHint('已复制分区链接，访问权限与空间一致');
     }
     async function saveTemplate(list) {
+      if (!editable()) return;
       const got=await ask({title:'存为共享流程模板',sub:'保留选中卡片内的连线和生成设置。使用模板时可以更换图片和文字素材。',fields:[{name:'title',label:'模板名',maxLength:120}],validate:v=>v.title.trim()?'':'请填写模板名'});
       if(!got || cv!==st || !await flushSave())return;
       const path='/spaces/'+S.space.id+'/resources';
@@ -2665,6 +2780,7 @@ export function mountSpaces(ctx) {
       popMenu(anchor,templates.length?templates.map(r=>({label:r.title,onClick:()=>useTemplate(r).catch(err=>flashHint(err.message))})):[{note:'选中流程卡片，在「整理」里存为模板'}]);
     }
     async function useTemplate(template){
+      if(!editable())return;
       if(!await flushSave())return;
       const sid=S.space.id, path='/spaces/'+sid+'/resources';
       const response=await api(path+'/'+template.id), data=await response.json();
@@ -2776,6 +2892,7 @@ export function mountSpaces(ctx) {
       link.href=href;link.download=sectionName+'.png';link.click(); setTimeout(()=>URL.revokeObjectURL(href),1000);
     }
     function arrangeImages(list, layout) {
+      if (!editable()) return;
       const b=cardBounds(list), before=snap(), gap=16;
       list.sort((a,b)=>a.payload.y-b.payload.y || a.payload.x-b.payload.x);
       if (layout==='equal') {
@@ -2822,26 +2939,29 @@ export function mountSpaces(ctx) {
     }
     function buildBar() {
       bar.textContent = '';
+      const canModify = editable();
       if (st.edgeSel >= 0 && !st.sel.size) {
+        if (!canModify) return;
         const lb = el('button', null, (edges()[st.edgeSel] || {}).label ? '改文字' : '加文字');
         lb.type = 'button'; lb.title = '也可以双击连线';
         lb.addEventListener('click', () => editEdgeLabel(st.edgeSel));
         const rv = el('button', null, '反向');
         rv.type = 'button'; rv.title = '箭头换个方向';
-        rv.addEventListener('click', () => { const ed = edges()[st.edgeSel]; if (!ed) return; const s0 = snap(); const f = ed.from; ed.from = ed.to; ed.to = f; pushUndo(s0); refresh(); scheduleSave(); });
+        rv.addEventListener('click', () => { if (!editable()) return; const ed = edges()[st.edgeSel]; if (!ed) return; const s0 = snap(); const f = ed.from; ed.from = ed.to; ed.to = f; pushUndo(s0); refresh(); scheduleSave(); });
         const dl = el('button', 'danger', '删除');
         dl.type = 'button'; dl.title = 'Delete';
         dl.addEventListener('click', () => deleteSelected());
         for (const [key,label] of [['dashed','虚线'],['arrow','箭头']]) {
           const ed = edges()[st.edgeSel], btn = el('button', null, label);
           btn.setAttribute('aria-pressed', String(key === 'arrow' ? ed.arrow !== false : !!ed.dashed));
-          btn.onclick = () => { pushUndo(snap()); ed[key] = key === 'arrow' ? ed.arrow === false : !ed.dashed; refresh(); scheduleSave(); };
+          btn.onclick = () => { if (!editable()) return; pushUndo(snap()); ed[key] = key === 'arrow' ? ed.arrow === false : !ed.dashed; refresh(); scheduleSave(); };
           bar.append(btn);
         }
         bar.append(lb, rv, dl);
         return;
       }
       if (!st.sel.size && st.edgeSet.size) {
+        if (!canModify) return;
         const dl = el('button', 'danger', '删除 ' + st.edgeSet.size + ' 条连线');
         dl.type = 'button'; dl.title = 'Delete';
         dl.addEventListener('click', () => deleteSelected());
@@ -2856,13 +2976,13 @@ export function mountSpaces(ctx) {
       }
       const same = (key, def) => { const vals = items.map((e) => e.payload[key] == null ? def : e.payload[key]); return vals.every((v) => v === vals[0]) ? vals[0] : null; };
       const setAll = (key, value) => {
+        if (!editable()) return;
         const s0 = snap();
         let v = value;
         if (key === 'layer') { const layers = ents().map((e) => e.payload.layer || 0); v = value === 'front' ? Math.max(...layers) + 1 : Math.min(...layers) - 1; }
         for (const e of items) e.payload[key] = v;
         pushUndo(s0); rebuild(); scheduleSave();
       };
-      // AI 节点不需要形状、字号、对齐、颜色
       const plain = items.every((e) => !isNodeType(e.payload.type));
       const textual = plain && items.some((e) => e.payload.type !== 'image');
       const shapeNow = same('shape', 'rect');
@@ -2884,31 +3004,33 @@ export function mountSpaces(ctx) {
         b.addEventListener('click', (ev) => { ev.stopPropagation(); popMenu(b, menuItems()); });
         bar.append(b);
       };
-      if (plain) menuBtn(SHAPE_ICON[shapeNow] || SHAPE_ICON.rect, '形状', () => [['rect', '矩形'], ['circle', '圆形'], ['diamond', '菱形']].map(([v, t]) => ({ html: SHAPE_ICON[v], label: t, on: shapeNow === v, onClick: () => setAll('shape', v) })));
-      if (textual) {
-        const fsNow = same('fontSize', 14);
-        menuBtn('<span class="cb-txt">' + (fsNow || '字号') + '</span>', '字号', () => [12, 14, 16, 20, 24, 32, 48].map((n) => ({ label: n + ' 号', style: 'font-size:' + Math.min(n, 22) + 'px', on: fsNow === n, onClick: () => setAll('fontSize', n) })));
-        const alNow = same('align', 'left');
-        menuBtn(ALIGN_ICON[alNow] || ALIGN_ICON.left, '文字对齐', () => [['left', '左对齐'], ['center', '居中'], ['right', '右对齐']].map(([v, t]) => ({ html: ALIGN_ICON[v], label: t, on: alNow === v, onClick: () => setAll('align', v) })));
-      }
-      menuBtn(LAYER_ICON, '层级', () => [{ label: '移到最上层', onClick: () => setAll('layer', 'front') }, { label: '移到最下层', onClick: () => setAll('layer', 'back') }]);
-      bar.append(el('span', 'sep'));
-      const colorable = items.filter((e) => e.payload.type !== 'image' && !isNodeType(e.payload.type));
-      if (colorable.length) {
-        for (const [name, hex, label] of CARD_COLORS) {
-          const d = el('button', 'dot' + (colorable.every((e) => (e.payload.color || '') === name) ? ' on' : ''));
-          d.type = 'button'; d.style.background = hex; d.title = label; d.setAttribute('aria-label', label);
-          d.addEventListener('click', () => { const s = snap(); for (const e of colorable) e.payload = { ...e.payload, color: name }; pushUndo(s); refresh(); scheduleSave(); });
-          bar.append(d);
+      if (canModify) {
+        if (plain) menuBtn(SHAPE_ICON[shapeNow] || SHAPE_ICON.rect, '形状', () => [['rect', '矩形'], ['circle', '圆形'], ['diamond', '菱形']].map(([v, t]) => ({ html: SHAPE_ICON[v], label: t, on: shapeNow === v, onClick: () => setAll('shape', v) })));
+        if (textual) {
+          const fsNow = same('fontSize', 14);
+          menuBtn('<span class="cb-txt">' + (fsNow || '字号') + '</span>', '字号', () => [12, 14, 16, 20, 24, 32, 48].map((n) => ({ label: n + ' 号', style: 'font-size:' + Math.min(n, 22) + 'px', on: fsNow === n, onClick: () => setAll('fontSize', n) })));
+          const alNow = same('align', 'left');
+          menuBtn(ALIGN_ICON[alNow] || ALIGN_ICON.left, '文字对齐', () => [['left', '左对齐'], ['center', '居中'], ['right', '右对齐']].map(([v, t]) => ({ html: ALIGN_ICON[v], label: t, on: alNow === v, onClick: () => setAll('align', v) })));
         }
+        menuBtn(LAYER_ICON, '层级', () => [{ label: '移到最上层', onClick: () => setAll('layer', 'front') }, { label: '移到最下层', onClick: () => setAll('layer', 'back') }]);
         bar.append(el('span', 'sep'));
-      }
-      if (items.length === 1 && ['text', 'image', 'ai-image', 'ai-text', 'img-search', 'annot'].includes(items[0].payload.type)) {
-        const ai = el('button', 'cb-ai');
-        ai.type = 'button'; ai.title = 'AI：改图、改文、生成'; ai.setAttribute('aria-haspopup', 'menu');
-        ai.innerHTML = AI_ICON.spark + '<span>AI</span><svg class="caret" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>';
-        ai.addEventListener('click', (ev) => { ev.stopPropagation(); aiMenuForSelection(ai); });
-        bar.append(ai);
+        const colorable = items.filter((e) => e.payload.type !== 'image' && !isNodeType(e.payload.type));
+        if (colorable.length) {
+          for (const [name, hex, label] of CARD_COLORS) {
+            const d = el('button', 'dot' + (colorable.every((e) => (e.payload.color || '') === name) ? ' on' : ''));
+            d.type = 'button'; d.style.background = hex; d.title = label; d.setAttribute('aria-label', label);
+            d.addEventListener('click', () => { if (!editable()) return; const s = snap(); for (const e of colorable) e.payload = { ...e.payload, color: name }; pushUndo(s); refresh(); scheduleSave(); });
+            bar.append(d);
+          }
+          bar.append(el('span', 'sep'));
+        }
+        if (items.length === 1 && ['text', 'image', 'ai-image', 'ai-text', 'img-search', 'annot'].includes(items[0].payload.type)) {
+          const ai = el('button', 'cb-ai');
+          ai.type = 'button'; ai.title = 'AI：改图、改文、生成'; ai.setAttribute('aria-haspopup', 'menu');
+          ai.innerHTML = AI_ICON.spark + '<span>AI</span><svg class="caret" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>';
+          ai.addEventListener('click', (ev) => { ev.stopPropagation(); aiMenuForSelection(ai); });
+          bar.append(ai);
+        }
       }
       if (items.length === 1 && (imageOfCard(items[0]) || (items[0].payload.type === 'img-search' && (items[0].payload.results || []).length))) {
         const pv = el('button', null, '大图');
@@ -2930,36 +3052,41 @@ export function mountSpaces(ctx) {
         op.addEventListener('click', () => openPageCard(items[0]));
         bar.append(op);
       }
-      const dup = el('button', null, '副本');
-      menuBtn('<span>整理</span>', '整理选中的卡片', () => {
-        const active=items.filter(e=>!e.payload.locked);
-        const pics=active.filter(e=>e.payload.type==='image' || (e.payload.type==='ai-image' && e.payload.url));
-        const section=items[0].payload.section;
-        const inOne=section && items.every(e=>e.payload.section===section);
-        const actions=[];
-        if(canEdit(S.space)){
-          if(pics.length>1) for(const [kind,label] of [['equal','图片等高排列'],['space','图片等间距排列'],['pack','图片紧凑排布']])
-            actions.push({label,onClick:()=>arrangeImages(pics,kind)});
-          actions.push({label:active.length?'锁定选中卡片':'解锁选中卡片',onClick:()=>setAll('locked',!!active.length)},
-            {label:'建成命名分区',onClick:()=>nameSection(items)}, {label:'存为共享流程模板',onClick:()=>saveTemplate(items).catch(err=>flashHint(err.message))});
-          if(inOne) actions.push({label:'分区改名',onClick:()=>nameSection(sectionCards(section),section)},
-            {label:'选中卡片移出分区',onClick:()=>{const s=snap();for(const e of items){delete e.payload.section;delete e.payload.sectionName;}pushUndo(s);refresh();scheduleSave();}});
-        }
-        if(inOne) actions.push({label:'选中整个分区',onClick:()=>selectSection(section)},
-          {label:'复制分区链接',onClick:()=>copySectionLink(section).catch(err=>flashHint(err.message))},
-          {label:'导出分区图片',onClick:()=>exportSection(section).catch(err=>flashHint('导出失败：'+err.message))});
-        return actions.length ? actions : [{note:'请选择分区内的卡片'}];
-      });
-      dup.type = 'button'; dup.title = '创建副本（Ctrl + D）。复制到剪贴板用 Ctrl + C，右键有更多复制方式';
-      dup.addEventListener('click', () => duplicate());
-      const del = el('button', 'danger', '删除');
-      del.type = 'button'; del.title = 'Delete';
-      del.addEventListener('click', () => deleteSelected());
-      bar.append(dup, del);
+      const section = items[0]?.payload.section;
+      const inOne = section && items.every(e => e.payload.section === section);
+      if (canModify || inOne) {
+        menuBtn('<span>整理</span>', '整理选中的卡片', () => {
+          const active=items.filter(e=>!e.payload.locked);
+          const pics=active.filter(e=>e.payload.type==='image' || (e.payload.type==='ai-image' && e.payload.url));
+          const actions=[];
+          if(editable()){
+            if(pics.length>1) for(const [kind,label] of [['equal','图片等高排列'],['space','图片等间距排列'],['pack','图片紧凑排布']])
+              actions.push({label,onClick:()=>arrangeImages(pics,kind)});
+            actions.push({label:active.length?'锁定选中卡片':'解锁选中卡片',onClick:()=>setAll('locked',!!active.length)},
+              {label:'建成命名分区',onClick:()=>nameSection(items)}, {label:'存为共享流程模板',onClick:()=>saveTemplate(items).catch(err=>flashHint(err.message))});
+            if(inOne) actions.push({label:'分区改名',onClick:()=>nameSection(sectionCards(section),section)},
+              {label:'选中卡片移出分区',onClick:()=>{if(!editable())return;const s=snap();for(const e of items){delete e.payload.section;delete e.payload.sectionName;}pushUndo(s);refresh();scheduleSave();}});
+          }
+          if(inOne) actions.push({label:'选中整个分区',onClick:()=>selectSection(section)},
+            {label:'复制分区链接',onClick:()=>copySectionLink(section).catch(err=>flashHint(err.message))},
+            {label:'导出分区图片',onClick:()=>exportSection(section).catch(err=>flashHint('导出失败：'+err.message))});
+          return actions.length ? actions : [{note:'请选择分区内的卡片'}];
+        });
+      }
+      if (canModify) {
+        const dup = el('button', null, '副本');
+        dup.type = 'button'; dup.title = '创建副本（Ctrl + D）。复制到剪贴板用 Ctrl + C，右键有更多复制方式';
+        dup.addEventListener('click', () => duplicate());
+        const del = el('button', 'danger', '删除');
+        del.type = 'button'; del.title = 'Delete';
+        del.addEventListener('click', () => deleteSelected());
+        bar.append(dup, del);
+      }
+      if (bar.lastElementChild?.classList.contains('sep')) bar.lastElementChild.remove();
     }
-    /** 浮动工具条按实际宽度限制在画布里（居中定位，所以算中心点） */
     function barX(cx) { const half = (bar.offsetWidth || 240) / 2; return clamp(cx, half + 8, Math.max(half + 8, box.clientWidth - half - 8)); }
     function placeBar() {
+      if (!bar.childElementCount) { bar.style.display = 'none'; return; }
       if (!st.sel.size && st.edgeSet.size && !st.gesture) {
         const ms = [...st.edgeSet].map((i) => (st.edgeMids || [])[i]).filter(Boolean);
         if (ms.length) {
@@ -2992,6 +3119,7 @@ export function mountSpaces(ctx) {
       bar.style.transform = below ? 'translate(-50%,0)' : 'translate(-50%,-100%)';
     }
     function addCard(extra, x, y, edit) {
+      if (!editable()) return null;
       const s = snap();
       const e = { id: '', payload: { text: '', type: 'text', w: 240, h: 140, color: '', ...extra, x, y }, revision: 0 };
       normPayload(e);
@@ -3011,6 +3139,7 @@ export function mountSpaces(ctx) {
     pendingSource.onclick=()=>startSourceImport(sessionStorage.getItem(sourceKey),viewCenter());
     box.append(pendingSource);
     async function startSourceImport(source,point,files) {
+      if (!editable()) return;
       if(!source) {
         const got=await ask({title:'从作品页带回原图',fields:[{name:'source',label:'作品页网址',placeholder:'粘贴 FilmGrab 或其他作品页地址'}],ok:'选择原图',validate:v=>URL.canParse(v.source) && /^https?:$/.test(new URL(v.source).protocol)?'':'请填写完整的网页地址'});
         if(!got || cv!==st) return;
@@ -3033,6 +3162,7 @@ export function mountSpaces(ctx) {
       return result.url;
     }
     async function uploadImages(files, point) {
+      if (!editable()) return;
       const canvas = S.resource;
       for (const file of files) {
         const url = await uploadCanvasFile(file);
@@ -3058,6 +3188,7 @@ export function mountSpaces(ctx) {
       return addCard(extra, c.x - w / 2 + n * 16, c.y - h / 2 + n * 16, edit);
     }
     function startEdit(k) {
+      if (!editable()) return;
       const card = st.cards.get(resolveKey(k));
       const ta = card && card.querySelector('textarea');
       if (!ta) return;
@@ -3079,6 +3210,7 @@ export function mountSpaces(ctx) {
       refresh();
     }
     function deleteSelected() {
+      if (!editable()) return;
       const idx = new Set(st.edgeSet);
       if (st.edgeSel >= 0) idx.add(st.edgeSel);
       if (!st.sel.size && !idx.size) return;
@@ -3096,6 +3228,7 @@ export function mountSpaces(ctx) {
       pushUndo(s); refresh(); scheduleSave();
     }
     function duplicate() {
+      if (!editable()) return;
       if (!st.sel.size) return;
       const s = snap();
       const fresh = [];
@@ -3111,6 +3244,7 @@ export function mountSpaces(ctx) {
     }
     /** 复制选中的卡片和它们之间的连线；跨画布也能粘贴 */
     function copySel(cut) {
+      if (cut && !editable()) return;
       const keys = new Set([...st.sel].map(resolveKey).filter(k=>!cut || !byKey(k)?.payload.locked));
       const cards = ents().filter((e) => keys.has(keyOf(e))).map((e) => ({ k: keyOf(e), payload: { ...e.payload } }));
       if (!cards.length) { if(cut) flashHint('请先解锁卡片');return; }
@@ -3127,6 +3261,7 @@ export function mountSpaces(ctx) {
       flashHint(cut ? '已剪切 ' + cards.length + ' 张卡片' : '已复制 ' + cards.length + ' 张卡片');
     }
     function pasteClip(clip, at) {
+      if (!editable()) return;
       let x0 = Infinity, y0 = Infinity;
       for (const c of clip.cards) { x0 = Math.min(x0, c.payload.x); y0 = Math.min(y0, c.payload.y); }
       const s0 = snap();
@@ -3143,6 +3278,7 @@ export function mountSpaces(ctx) {
       refresh(); scheduleSave();
     }
     function nudge(dx, dy) {
+      if (!editable()) return;
       if (!st.sel.size) return;
       const s = snap();
       const movable=[...st.sel].map(byKey).filter(e=>e && !e.payload.locked);
@@ -3208,32 +3344,35 @@ export function mountSpaces(ctx) {
         window.addEventListener('pointercancel', up);
       });
     }
-    tb('<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6V4h14v2"/><path d="M12 4v16"/><path d="M9 20h6"/></svg><span class="lbl">文本</span>', '新建文本卡（也可以双击空白处）', () => addAtCenter({}, true));
-    tb('<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 4h16v10l-6 6H4z" fill="#fff3b0" stroke="#c9a92c"/><path d="M14 20v-6h6" stroke="#c9a92c"/></svg><span class="lbl">便签</span>', '新建便签', () => addAtCenter({ color: 'yellow', w: 200, h: 200 }, true));
-    tb('<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-9 9"/></svg><span class="lbl">图片</span>', '图片：上传本地图片或用链接', (ev) => imageMenu(ev.currentTarget, null));
-    tb('<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 13h6M9 17h4"/></svg><span class="lbl">页面</span>', '放一张链到本空间页面的卡片', () => {
-      const list = (S.space.resources || []).filter((r) => r.id !== res.id);
-      if (!list.length) { flashHint('这个空间还没有别的页面'); return; }
-      openListPanel('链到页面', '卡片双击即可打开对应页面', list.map((r) => ({
-        label: r.title || '未命名', sub: r.type === 'canvas' ? '画布' : '页面',
-        onClick: () => { const d = $('#dlgList'); if (d) d.hidden = true; addAtCenter({ type: 'page', ref: r.id, text: r.title || '', w: 240, h: 110 }); },
-      })));
-    });
-    tb(AI_ICON.spark + '<span class="lbl">AI</span>', 'AI 节点：生图、生文、改图、改文', (ev) => aiToolMenu(ev.currentTarget, null));
+    if (editable()) {
+      tb('<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6V4h14v2"/><path d="M12 4v16"/><path d="M9 20h6"/></svg><span class="lbl">文本</span>', '新建文本卡（也可以双击空白处）', () => addAtCenter({}, true));
+      tb('<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 4h16v10l-6 6H4z" fill="#fff3b0" stroke="#c9a92c"/><path d="M14 20v-6h6" stroke="#c9a92c"/></svg><span class="lbl">便签</span>', '新建便签', () => addAtCenter({ color: 'yellow', w: 200, h: 200 }, true));
+      tb('<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-9 9"/></svg><span class="lbl">图片</span>', '图片：上传本地图片或用链接', (ev) => imageMenu(ev.currentTarget, null));
+      tb('<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 13h6M9 17h4"/></svg><span class="lbl">页面</span>', '放一张链到本空间页面的卡片', () => {
+        const list = (S.space.resources || []).filter((r) => r.id !== res.id);
+        if (!list.length) { flashHint('这个空间还没有别的页面'); return; }
+        openListPanel('链到页面', '卡片双击即可打开对应页面', list.map((r) => ({
+          label: r.title || '未命名', sub: r.type === 'canvas' ? '画布' : '页面',
+          onClick: () => { const d = $('#dlgList'); if (d) d.hidden = true; addAtCenter({ type: 'page', ref: r.id, text: r.title || '', w: 240, h: 110 }); },
+        })));
+      });
+      tb(AI_ICON.spark + '<span class="lbl">AI</span>', 'AI 节点：生图、生文、改图、改文', (ev) => aiToolMenu(ev.currentTarget, null));
+    }
     tb('<span class="lbl">历史</span>', '画布版本与内容修改记录', async () => {
       const r = await api(resourcePath + '/history');
       if (!r.ok) { flashHint((await r.json()).error); return; }
       const {versions, activity} = await r.json();
       if (cv !== st) return;
+      const canRestore = editable() && versions.length > 0;
       const fields = [];
-      if (versions.length) fields.push({name:'rev',type:'select',label:'选择要恢复成副本的版本',options:versions.map(v=>[String(v.revision),'版本 '+v.revision+' · '+new Date(v.at).toLocaleString()+(v.actor?' · '+v.actor:'')])});
+      if (canRestore) fields.push({name:'rev',type:'select',label:'选择要恢复成副本的版本',options:versions.map(v=>[String(v.revision),'版本 '+v.revision+' · '+new Date(v.at).toLocaleString()+(v.actor?' · '+v.actor:'')])});
       const got = await ask({title:'画布历史',fields,extra:()=>{
         const list=el('div','cv-activity'); list.append(el('b',null,'内容修改记录'));
         if (!activity.length) list.append(el('p',null,'还没有内容修改记录'));
         for (const entry of activity) list.append(el('p',null,new Date(entry.at).toLocaleString()+' · '+entry.actor+' '+entry.action+' · '+entry.card));
         return list;
-      },ok:versions.length?'恢复为新画布':'关闭'});
-      if (!got?.rev || cv!==st || !await flushSave()) return;
+      },ok:canRestore?'恢复为新画布':'关闭',cancel:canRestore?'取消':false});
+      if (!canRestore || !got?.rev || cv!==st || !await flushSave()) return;
       const copy=await api(resourcePath+'/history',{method:'POST',body:{revision:Number(got.rev)}});
       const data=await copy.json(); if (!copy.ok) {flashHint(data.error);return;}
       await openSpace(res.spaceId,data.resource.id);
@@ -3331,8 +3470,9 @@ export function mountSpaces(ctx) {
         return;
       }
       if (ev.pointerType === 'mouse' && ev.button !== 0) return;
-      if (port && cardEl) { st.gesture = { type: 'link', from: cardEl.dataset.key, side: port.dataset.port }; bar.style.display = 'none'; return; }
+      if (port && cardEl) { if (!editable()) return; st.gesture = { type: 'link', from: cardEl.dataset.key, side: port.dataset.port }; bar.style.display = 'none'; return; }
       if (rz && cardEl) {
+        if (!editable()) return;
         const e = byKey(cardEl.dataset.key);
         if (e.payload.locked) return;
         const minW = e.payload.type === 'img-search' ? SEARCH_MIN_WIDTH : CV.MINW;
@@ -3344,7 +3484,7 @@ export function mountSpaces(ctx) {
       if(sectionHandle) {
         const list=sectionCards(sectionHandle.parentElement.dataset.section);
         selectSection(list[0].payload.section);
-        if(!canEdit(S.space))return;
+        if(!editable())return;
         if(list.some(e=>e.payload.locked)){flashHint('整组移动前请先解锁组内卡片');return;}
         st.gesture={type:'move',k:keyOf(list[0]),sx:ev.clientX,sy:ev.clientY,items:list.map(e=>({e,ox:e.payload.x,oy:e.payload.y})),s:snap(),moved:false};
         return;
@@ -3353,7 +3493,11 @@ export function mountSpaces(ctx) {
         const k = cardEl.dataset.key;
         clearEdgeSel();
         if (ev.shiftKey && !ev.metaKey && !ev.ctrlKey) {
-          // 先不决定：拖出去就是连线，原地松开就是加选
+          if (!editable()) {
+            if (st.sel.has(k)) st.sel.delete(k); else st.sel.add(k);
+            refresh();
+            return;
+          }
           st.gesture = { type: 'shiftcard', k, sx: ev.clientX, sy: ev.clientY };
           return;
         }
@@ -3362,7 +3506,7 @@ export function mountSpaces(ctx) {
           st.sel.add(k);
         } else if (!st.sel.has(k)) st.sel = new Set([k]);
         refresh();
-        if (byKey(k).payload.locked) return;
+        if (!editable() || byKey(k).payload.locked) return;
         st.gesture = { type: 'move', sx: ev.clientX, sy: ev.clientY, k, items: [...st.sel].map(byKey).filter(e=>e && !e.payload.locked).map((e) => ({ e, ox: e.payload.x, oy: e.payload.y })), s: snap(), moved: false };
         return;
       }
@@ -3503,15 +3647,18 @@ export function mountSpaces(ctx) {
         refresh({ keepEdges: true });
         return;
       } else if (g.type === 'shiftcard') {
-        // Shift + 点击（没拖动）：加选 / 取消选中
         if (st.sel.has(g.k)) st.sel.delete(g.k); else st.sel.add(g.k);
       }
       refresh();
+      if (deferredRemote && !st.gesture && cv === st) {
+        const pending = deferredRemote;
+        deferredRemote = null;
+        if (pending.revision > res.revision && acceptRemote(pending) && dirty) scheduleSave();
+      }
     };
     on(box, 'pointerup', endPointer);
     on(box, 'pointercancel', endPointer);
     on(box, 'dblclick', (ev) => {
-      // 按下时画布捕获了指针，dblclick 的 target 会变成画布本身：按坐标取真正点到的元素
       const tgt = document.elementFromPoint(ev.clientX, ev.clientY) || ev.target;
       if (isUi(tgt) || tgt.closest('.an-ui')) return;
       const cardEl = tgt.closest('.canvas-card');
@@ -3519,13 +3666,14 @@ export function mountSpaces(ctx) {
         const e = byKey(cardEl.dataset.key);
         if (!e) return;
         if (e.payload.type === 'page') { openPageCard(e); return; }
-        if (e.payload.type === 'annot') { openAnnotEditor(cardEl.dataset.key); return; }
+        if (e.payload.type === 'annot') { if (editable()) openAnnotEditor(cardEl.dataset.key); else previewCard(e); return; }
         if (e.payload.type === 'image' || (e.payload.type === 'ai-image' && e.payload.url && tgt.closest('.an-out'))) { previewCard(e); return; }
-        startEdit(cardEl.dataset.key);
+        if (editable()) startEdit(cardEl.dataset.key);
         return;
       }
       const hitEl = tgt.closest('.hit,.elabel');
-      if (hitEl) { editEdgeLabel(Number(hitEl.dataset.i)); return; }
+      if (hitEl) { if (editable()) editEdgeLabel(Number(hitEl.dataset.i)); return; }
+      if (!editable()) return;
       const w = toWorld(ev.clientX, ev.clientY);
       addCard({}, w.x - 120, w.y - 30, true);
     });
@@ -3572,11 +3720,11 @@ export function mountSpaces(ctx) {
       const mod = ev.ctrlKey || ev.metaKey;
       const k = ev.key;
       if (k === ' ') { ev.preventDefault(); if (!st.spaceDown) { st.spaceDown = true; box.classList.add('space-pan'); } return; }
-      if (k === 'Delete' || k === 'Backspace') { ev.preventDefault(); deleteSelected(); return; }
-      if (mod && (k === 'z' || k === 'Z')) { ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); return; }
-      if (mod && (k === 'y' || k === 'Y')) { ev.preventDefault(); redo(); return; }
+      if (k === 'Delete' || k === 'Backspace') { ev.preventDefault(); if (editable()) deleteSelected(); return; }
+      if (mod && (k === 'z' || k === 'Z')) { ev.preventDefault(); if (editable()) { if (ev.shiftKey) redo(); else undo(); } return; }
+      if (mod && (k === 'y' || k === 'Y')) { ev.preventDefault(); if (editable()) redo(); return; }
       if (mod && (k === 'a' || k === 'A')) { ev.preventDefault(); st.sel = new Set(ents().map(keyOf)); clearEdgeSel(); refresh(); return; }
-      if (mod && (k === 'd' || k === 'D')) { ev.preventDefault(); duplicate(); return; }
+      if (mod && (k === 'd' || k === 'D')) { ev.preventDefault(); if (editable()) duplicate(); return; }
       if (mod && (ev.code === 'KeyC' || k === 'c' || k === 'C') && (ev.shiftKey || ev.altKey)) {
         ev.preventDefault();
         const e = [...st.sel].map(byKey).filter(Boolean).find((x) => imageOfCard(x)) || (st.sel.size === 1 ? byKey([...st.sel][0]) : null);
@@ -3585,21 +3733,21 @@ export function mountSpaces(ctx) {
         return;
       }
       if (mod && (k === 'c' || k === 'C')) { if (st.sel.size) { ev.preventDefault(); copySel(false); } return; }
-      if (mod && (k === 'x' || k === 'X')) { if (st.sel.size) { ev.preventDefault(); copySel(true); } return; }
+      if (mod && (k === 'x' || k === 'X')) { if (st.sel.size && editable()) { ev.preventDefault(); copySel(true); } return; }
       if (mod && (k === '=' || k === '+')) { ev.preventDefault(); zoomCenter(1.25); return; }
       if (mod && k === '-') { ev.preventDefault(); zoomCenter(1 / 1.25); return; }
       if (mod && k === '0') { ev.preventDefault(); zoomCenter(1 / view.z); return; }
       if (ev.shiftKey && (k === '!' || k === '1')) { ev.preventDefault(); fit(); return; }
       if (k === 'Escape') { frontSearch(null); st.sel.clear(); clearEdgeSel(); refresh(); return; }
-      if (k === 'Enter' && st.sel.size === 1) { ev.preventDefault(); startEdit([...st.sel][0]); return; }
+      if (k === 'Enter' && st.sel.size === 1) { ev.preventDefault(); if (editable()) startEdit([...st.sel][0]); return; }
       const step = ev.shiftKey ? 10 : 1;
-      if (k === 'ArrowLeft') { ev.preventDefault(); nudge(-step, 0); return; }
-      if (k === 'ArrowRight') { ev.preventDefault(); nudge(step, 0); return; }
-      if (k === 'ArrowUp') { ev.preventDefault(); nudge(0, -step); return; }
-      if (k === 'ArrowDown') { ev.preventDefault(); nudge(0, step); return; }
+      if (k === 'ArrowLeft') { ev.preventDefault(); if (editable()) nudge(-step, 0); return; }
+      if (k === 'ArrowRight') { ev.preventDefault(); if (editable()) nudge(step, 0); return; }
+      if (k === 'ArrowUp') { ev.preventDefault(); if (editable()) nudge(0, -step); return; }
+      if (k === 'ArrowDown') { ev.preventDefault(); if (editable()) nudge(0, step); return; }
     });
     on(box, 'keyup', (ev) => { if (ev.key === ' ') { st.spaceDown = false; box.classList.remove('space-pan'); } if (ev.key === 'Shift') box.classList.remove('shift-link'); });
-    on(box, 'keydown', (ev) => { if (ev.key === 'Shift' && !st.editing) box.classList.add('shift-link'); });
+    on(box, 'keydown', (ev) => { if (ev.key === 'Shift' && !st.editing && editable()) box.classList.add('shift-link'); });
     on(box, 'blur', () => box.classList.remove('shift-link'));
     on(box, 'blur', () => { st.spaceDown = false; box.classList.remove('space-pan'); });
 
@@ -3658,7 +3806,7 @@ export function mountSpaces(ctx) {
       if(failures.length) flashHint('未导入 '+failures.join('；'));
     }
     function onPaste(ev) {
-      if (st.editing) return;
+      if (st.editing || !editable()) return;
       const cd = ev.clipboardData;
       const c = viewCenter();
       const at = lastPt || { x: c.x, y: c.y };
@@ -3701,7 +3849,7 @@ export function mountSpaces(ctx) {
     // 画布容器不能自己滚动（聚焦卡片里的输入框时浏览器会自动滚动），否则坐标全部错位
     on(box, 'scroll', () => { if (box.scrollTop || box.scrollLeft) { box.scrollTop = 0; box.scrollLeft = 0; } });
     st.baseline = structuredClone(res);
-    let reading = false, conflictVersion = null;
+    let remotePromise = null, deferredRemote = null, conflictVersion = null;
     const resourcePath = '/spaces/' + encodeURIComponent(S.space.id) + '/resources/' + encodeURIComponent(res.id);
     const status = $('#spaceSaveState');
     const resolveButton = el('button', 'set-chip', '处理修改冲突');
@@ -3800,20 +3948,51 @@ export function mountSpaces(ctx) {
       if (acceptRemote(version,new Map(problems.map((p,i)=>[p.label,got['c'+i]])))) scheduleSave();
     };
     async function checkRemote(afterConflict = false) {
-      if (cv !== st || (!afterConflict && (reading || S.saving || st.gesture || S.conflict || state.view !== 'spaces'))) return false;
-      reading = true;
+      if (cv !== st) return false;
+      if (remotePromise) {
+        if (!afterConflict) return remotePromise;
+        const prevRev = res.revision;
+        await remotePromise;
+        if (cv !== st) return false;
+        if (res.revision > prevRev) return true;
+      }
+      if (!afterConflict && (document.hidden || S.saving || st.gesture || S.conflict || state.view !== 'spaces')) return false;
       const revision = res.revision;
-      try {
+      const run = (async () => {
         const r = await api(resourcePath + '?since=' + revision);
         if (!r.ok) { status.textContent = '同步失败（' + r.status + '）'; return false; }
         const j = await r.json();
-        if (st !== cv || (!afterConflict && (S.saving || st.gesture)) || res.revision !== revision) return false;
-        return j.resource ? acceptRemote(j.resource) : true;
-      } finally { reading = false; }
+        if (st !== cv || (!afterConflict && S.saving) || res.revision !== revision) return false;
+        if (!j.resource) return true;
+        if (st.gesture) {
+          deferredRemote = j.resource;
+          return false;
+        }
+        return acceptRemote(j.resource);
+      })().finally(() => {
+        if (remotePromise === run) remotePromise = null;
+      });
+      remotePromise = run;
+      return run;
     }
     st.checkRemote = checkRemote;
-    const poll = setInterval(() => checkRemote().catch(() => { if (cv === st) status.textContent = '连接中断，正在重试'; }), 1500);
-    st.cleanup = () => { hist.revision = res.revision; clearInterval(poll); resolveButton.remove(); cardSizes.disconnect(); ac.abort(); clearTimeout(viewTimer); };
+    const poll = setInterval(() => {
+      if (document.hidden) return;
+      checkRemote().catch(() => { if (cv === st) status.textContent = '连接中断，正在重试'; });
+    }, 1500);
+    on(document, 'visibilitychange', () => {
+      if (!document.hidden) checkRemote().catch(() => {});
+    });
+    st.cleanup = () => {
+      hist.revision = res.revision;
+      clearInterval(poll);
+      clearTimeout(crispT);
+      if (sharpenRaf) { cancelAnimationFrame(sharpenRaf); sharpenRaf = 0; }
+      resolveButton.remove();
+      cardSizes.disconnect();
+      ac.abort();
+      clearTimeout(viewTimer);
+    };
     st.fit = fit;
     st.view = () => ({ ...view });
     rebuild();
@@ -3833,19 +4012,26 @@ export function mountSpaces(ctx) {
   }
 
   async function aiEditCard(e) {
-    if (!S.space || !S.resource) return;
+    if (!S.space || !S.resource || !canEdit(S.space)) return;
     const text = String((e.payload && e.payload.text) || '');
     if (!text.trim()) { flashHint('这张卡还没有文字'); return; }
     const got = await ask({ title: '用 AI 修改这张卡', sub: '说说希望怎么改，AI 改完直接写回卡片，可以 Ctrl + Z 撤销。', fields: [{ name: 'ins', type: 'textarea', rows: 3, value: '润色这段文字' }], ok: '修改', validate: (v) => v.ins ? '' : '请写一下怎么改' });
     const instruction = got && got.ins;
     if (!instruction) return;
+    const resRef = S.resource;
+    if (!await flushSave() || S.resource !== resRef || !e.id) return;
+    const curText = String((e.payload && e.payload.text) || '');
     $('#spaceSaveState').textContent = 'AI 修改中…';
     const r = await api('/spaces/' + encodeURIComponent(S.space.id) + '/resources/' + encodeURIComponent(S.resource.id) + '/ai', {
       method: 'POST', timeout: 90000,
-      body: { action: 'edit', entityId: e.id, expectedRevision: e.revision, from: 0, to: text.length, instruction },
+      body: { action: 'edit', entityId: e.id, expectedRevision: e.revision, from: 0, to: curText.length, instruction },
     });
     const j = await r.json().catch(() => ({}));
+    if (S.resource !== resRef) return;
     if (!r.ok) { $('#spaceSaveState').textContent = ''; flashHint(j.error || 'AI 修改失败'); return; }
+    clearTimeout(S.saveTimer);
+    S.saveTimer = null;
+    dirty = false;
     S.resource = j.resource || S.resource;
     renderEditor();
     $('#spaceSaveState').textContent = 'AI 已修改';
@@ -3869,6 +4055,7 @@ export function mountSpaces(ctx) {
     return pendingSave || true;
   }
   function scheduleSave() {
+    if (!S.space || !canEdit(S.space)) { dirty = false; return; }
     dirty = true;
     if (pageConflict) { showPageConflict(); return; }
     if (S.saveTimer) clearTimeout(S.saveTimer);
@@ -3876,7 +4063,7 @@ export function mountSpaces(ctx) {
     S.saveTimer = setTimeout(() => { flushSave().catch(() => {}); }, 650);
   }
   async function savePage() {
-    if (!S.resource || !S.space) return true;
+    if (!S.resource || !S.space || !canEdit(S.space)) { dirty = false; return true; }
     if (S.saving || S.conflict && S.resource.type === 'canvas') return false;
     const titleEl = $('#spaceResTitle');
     let blocks;
@@ -3921,6 +4108,7 @@ export function mountSpaces(ctx) {
         if (!latest.ok) { showPageConflict(); return false; }
         return reconcilePage((await latest.json()).resource);
       }
+      if (r.status === 403) { dirty = false; $('#spaceSaveState').textContent = '无编辑权限'; flashHint(j.error || '你没有编辑权限'); return true; }
       if (!r.ok) { $('#spaceSaveState').textContent = '保存失败'; flashHint(j.error || '保存失败'); return; }
       S.resource.revision = j.resource.revision;
       // 按 id 对回：已有的按 id 找，新建的按顺序领取服务器新分配的 id
@@ -4579,7 +4767,7 @@ export function mountSpaces(ctx) {
     flashHint(next === 'private' ? '已设为私人空间' : '已设为公开空间');
   }
   function createPage() {
-    if (!S.space) return;
+    if (!S.space || !canEdit(S.space)) return;
     const make = async (type) => {
       closeList();
       const title = type === 'canvas' ? '未命名画布' : '未命名页面';
@@ -4655,9 +4843,9 @@ export function mountSpaces(ctx) {
     page.classList.toggle('canvas-focus', on);
     $('#canvasFullBtn').textContent = on ? '退出全屏' : '⤢ 全屏';
     if (on) {
-      try { await page.requestFullscreen(); } catch (e) {}
+      try { await document.documentElement.requestFullscreen(); } catch (e) {}
     } else {
-      try { if (document.fullscreenElement === page) await document.exitFullscreen(); } catch (e) {}
+      try { if (document.fullscreenElement) await document.exitFullscreen(); } catch (e) {}
     }
   }
   async function clearCanvasFocus() {
@@ -4667,7 +4855,7 @@ export function mountSpaces(ctx) {
     page.classList.remove('canvas-focus');
     const btn = $('#canvasFullBtn');
     if (btn) btn.textContent = '⤢ 全屏';
-    try { if (document.fullscreenElement === page) await document.exitFullscreen(); } catch (e) {}
+    try { if (document.fullscreenElement) await document.exitFullscreen(); } catch (e) {}
   }
   document.addEventListener('fullscreenchange', () => {
     const page = $('#spacesPage');
@@ -4734,7 +4922,9 @@ export function mountSpaces(ctx) {
     if (!sel) { hideSelBar(); return; }
     selTarget = sel;
     const bar = ensureSelBar();
-    for (const button of bar.children) button.hidden = false;
+    bar.children[0].hidden = false;
+    bar.children[1].hidden = !S.space || !canEdit(S.space);
+    bar.children[2].hidden = !S.space || !canComment();
     bar.hidden = false;
     const r = ta.getBoundingClientRect();
     bar.style.left = Math.max(8, Math.min(window.innerWidth - bar.offsetWidth - 8, r.left + 8)) + 'px';
@@ -4807,19 +4997,25 @@ export function mountSpaces(ctx) {
     if (docEditor) return runDocumentAI(action);
     const sel = selTarget;
     if (!sel || !S.resource || !S.space) return;
+    if (action === 'edit' && !canEdit(S.space)) return;
     const got = await ask(action === 'ask'
       ? { title: '问 AI', sub: '针对选中的文字提问，只回答，不改原文。', fields: [{ name: 'ins', type: 'textarea', rows: 3, value: '解释这段内容' }], ok: '提问', validate: (v) => v.ins ? '' : '请写一下想问什么' }
       : { title: '用 AI 修改选中的文字', sub: '先给出修改建议，确认后才写入页面。', fields: [{ name: 'ins', type: 'textarea', rows: 3, value: '润色这段文字' }], ok: '生成建议', validate: (v) => v.ins ? '' : '请写一下怎么改' });
     const instruction = got && got.ins;
     if (!instruction) return;
     hideSelBar();
+    const resRef = S.resource;
+    if (!await flushSave() || S.resource !== resRef) return;
+    const entity = (S.resource.entities || []).find((x) => x.id === sel.id);
+    const curRev = entity ? entity.revision : sel.revision;
     $('#spaceSaveState').textContent = action === 'ask' ? 'AI 思考中…' : 'AI 修改中…';
     try {
       const r = await api('/spaces/' + encodeURIComponent(S.space.id) + '/resources/' + encodeURIComponent(S.resource.id) + '/ai', {
         method: 'POST', timeout: 90000,
-        body: { action: action === 'edit' ? 'preview' : action, entityId: sel.id, expectedRevision: sel.revision, from: sel.from, to: sel.to, instruction },
+        body: { action: action === 'edit' ? 'preview' : action, entityId: sel.id, expectedRevision: curRev, from: sel.from, to: sel.to, instruction },
       });
       const j = await r.json().catch(() => ({}));
+      if (S.resource !== resRef) return;
       if (!r.ok) { $('#spaceSaveState').textContent = ''; flashHint(j.error || 'AI 调用失败'); return; }
       if (action === 'ask') {
         $('#spaceSaveState').textContent = '';
@@ -4832,12 +5028,18 @@ export function mountSpaces(ctx) {
         openListPanel('修改建议', '确认应用后再写入页面', [
           ...(diff.length ? diff : ['没有差异']).map((t) => ({ label: t, sub: '' })),
           { label: '应用修改', sub: '应用后仍可撤销', onClick: async () => {
+            if (!await flushSave() || S.resource !== resRef) return;
+            const latestEnt = (S.resource.entities || []).find((x) => x.id === sel.id);
             const ar = await api('/spaces/' + encodeURIComponent(S.space.id) + '/resources/' + encodeURIComponent(S.resource.id) + '/ai', {
               method: 'POST', timeout: 60000,
-              body: { action: 'apply', entityId: sel.id, expectedRevision: sel.revision, from: sel.from, to: sel.to, replacement: j.answer || '', instruction },
+              body: { action: 'apply', entityId: sel.id, expectedRevision: latestEnt ? latestEnt.revision : curRev, from: sel.from, to: sel.to, replacement: j.answer || '', instruction },
             });
             const aj = await ar.json().catch(() => ({}));
+            if (S.resource !== resRef) return;
             if (!ar.ok) { flashHint(aj.error || '应用失败'); return; }
+            clearTimeout(S.saveTimer);
+            S.saveTimer = null;
+            dirty = false;
             S.resource = aj.resource || S.resource;
             renderEditor(); renderTree();
             $('#spaceSaveState').textContent = 'AI 已应用';
@@ -4846,6 +5048,9 @@ export function mountSpaces(ctx) {
         ]);
         return;
       }
+      clearTimeout(S.saveTimer);
+      S.saveTimer = null;
+      dirty = false;
       S.resource = j.resource || S.resource;
       renderEditor();
       renderTree();

@@ -3,9 +3,9 @@
  * 认证：昵称+口令 → token；会话/项目存服务器；私人对话只有创建者+管理员可见。
  */
 
-import { mountDocEditor, markdownEntities, documentMarkdown, documentPayloads, renderDocumentContent } from './doc-editor.js?v=20261123notion2';
-import { exportDocument } from './doc-export.js?v=20261123notion2';
-const APP_BUILD = '2026-12-02 Gemini4双模型';
+import { mountDocEditor, markdownEntities, documentMarkdown, documentPayloads, renderDocumentContent } from './doc-editor.js?v=20261208-fix1';
+import { exportDocument } from './doc-export.js?v=20261208-fix1';
+const APP_BUILD = '2026-12-08 安全与稳定性修复';
 const DEFAULT_BACKEND = 'https://ai.coldrain-aichat.com';
 
 /* ---------------- 图标（Lucide，ISC） ---------------- */
@@ -133,6 +133,10 @@ const LS = {
   },
   get theme() { return localStorage.getItem('ai.theme') || 'auto'; },
   set theme(v) { localStorage.setItem('ai.theme', v); },
+  get font() { return Number(localStorage.getItem('ai.font')) || 16; },
+  set font(v) { v ? localStorage.setItem('ai.font', String(v)) : localStorage.removeItem('ai.font'); },
+  get fontMigrated() { return localStorage.getItem('ai.fontMigrated') === '1'; },
+  set fontMigrated(v) { v ? localStorage.setItem('ai.fontMigrated', '1') : localStorage.removeItem('ai.fontMigrated'); },
   get fidelity() { return localStorage.getItem('ai.fidelity') === '1'; },
   set fidelity(v) { v ? localStorage.setItem('ai.fidelity', '1') : localStorage.removeItem('ai.fidelity'); },
   get draw() {
@@ -186,7 +190,8 @@ const state = {
   codeMode: false,
   fileIdx: 0,
   open: {},          // projectId -> bool
-  touched: false,    // 用户是否已经动过界面（初始化不再覆盖其选择）
+  touched: false,
+  hasPassword: false,
   controller: null,
 };
 state.fidelity = LS.fidelity;
@@ -225,7 +230,7 @@ function texHTML(tex, display) {
 
 /* ---------------- 回答里的图片 ----------------
  * 地址允许带一层括号（维基文件名常见：File:Nalanda_(1).jpg）；只认 http(s) 和站内 /files/ */
-const MD_URL = String.raw`((?:https?:\/\/|\/files\/)(?:[^\s()<>"]|\([^\s()<>"]*\))+)`;
+const MD_URL = String.raw`((?:https?:\/\/|\/(?:files|oss)\/)(?:[^\s()<>"]|\([^\s()<>"]*\))+)`;
 const IMG_EXT_RE = /\.(png|jpe?g|gif|webp|avif|bmp)$/i;
 /** 维基百科 / 维基共享资源的 File 页面 → 图片直链（Special:FilePath 会跳到原图） */
 function wikiFileDirect(u) {
@@ -270,20 +275,40 @@ function extractImages(text) {
   return { inline, links, all: inline.concat(links) };
 }
 
+const unescHtml = (t) => String(t).replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+const safeAttr = (t) => esc(unescHtml(t)).replace(/'/g, '&#39;');
 function inline(s) {
-  s = s.replace(/`([^`\n]+)`/g, (m, c) => '<code>' + c + '</code>');
-  s = s.replace(/\$([^$\n]+?)\$/g, (m, tex) => texHTML(tex, false));
-  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-  // 图片：![说明](地址)。s 已经转义过，地址里不会有引号和尖括号
+  s = String(s || '').replace(/\u0000/g, '');
+  const tokens = [];
+  const stash = (html) => {
+    const k = '\u0000' + tokens.length + '\u0000';
+    tokens.push(html);
+    return k;
+  };
+  s = s.replace(/`([^`\n]+)`/g, (m, c) => stash('<code>' + c + '</code>'));
+  s = s.replace(/\$([^$\n]+?)\$/g, (m, tex) => stash(texHTML(unescHtml(tex), false)));
   s = s.replace(new RegExp('!\\[([^\\]\\n]*)\\]\\(' + MD_URL + '\\)', 'g'), (m, alt, url) => {
-    const src = imageSrcOf(url) || (/^https?:\/\//i.test(url) ? url : '');
+    const rawUrl = unescHtml(url);
+    const src = imageSrcOf(rawUrl) || (/^(https?:\/\/|\/(?:files|oss)\/)/i.test(rawUrl) ? rawUrl : '');
     if (!src) return m;
-    const shown = /^\/files\//.test(src) ? fileUrl(src) : src;
-    return '<span class="md-img"><img src="' + shown.replace(/"/g, '&quot;') + '" alt="' + alt + '" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-href="' + url + '"></span>';
+    const shown = /^\/(?:files|oss)\//.test(src) ? fileUrl(src) : src;
+    return stash('<span class="md-img"><img src="' + safeAttr(shown) + '" alt="' + safeAttr(alt) + '" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-href="' + safeAttr(rawUrl) + '"></span>');
   });
-  s = s.replace(new RegExp('\\[([^\\]\\n]+)\\]\\(' + MD_URL + '\\)', 'g'), (m, t, url) => '<a href="' + (/^\/files\//.test(url) ? fileUrl(url) : url) + '" target="_blank" rel="noopener noreferrer">' + t + '</a>');
-  // 裸地址：前面是空格、括号、中文标点都行；引号、等号、斜杠、> 和实体后面的不动（已经在链接或属性里）
-  s = s.replace(new RegExp(String.raw`(^|[^\w"'=/.\->;])` + String.raw`((?:https?:\/\/)(?:[^\s()<>"]|\([^\s()<>"]*\))+)`, 'g'), '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
+  s = s.replace(new RegExp('\\[([^\\]\\n]+)\\]\\(' + MD_URL + '\\)', 'g'), (m, t, url) => {
+    const rawUrl = unescHtml(url);
+    if (!/^(https?:\/\/|\/(?:files|oss)\/)/i.test(rawUrl)) return m;
+    const href = /^\/(?:files|oss)\//.test(rawUrl) ? fileUrl(rawUrl) : rawUrl;
+    const label = t.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    return stash('<a href="' + safeAttr(href) + '" target="_blank" rel="noopener noreferrer">' + label + '</a>');
+  });
+  s = s.replace(new RegExp(String.raw`(^|[^\w"'=/.\->;\u0000])` + String.raw`((?:https?:\/\/)(?:[^\s()<>"]|\([^\s()<>"]*\))+)`, 'g'), (m, pre, url) => {
+    const rawUrl = unescHtml(url);
+    return pre + stash('<a href="' + safeAttr(rawUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(rawUrl) + '</a>');
+  });
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  for (let pass = 0; pass < 4 && s.includes('\u0000'); pass++) {
+    s = s.replace(/\u0000(\d+)\u0000/g, (m, i) => tokens[Number(i)] ?? '');
+  }
   return s;
 }
 // 内嵌图片：点击放大；加载失败退回成可点的链接
@@ -587,15 +612,17 @@ function md(src) {
       const buf = [];
       const oneLine = line.trim().replace(/^\$\$/, '');
       i++;
-      if (/\$\$\s*$/.test(oneLine) || !oneLine.trim()) {
-        out.push('<div class="math-block">' + texHTML(oneLine.replace(/\$\$\s*$/, ''), true) + '</div>');
+      if (oneLine.trim() && oneLine.trim().endsWith('$$')) {
+        out.push('<div class="math-block">' + texHTML(oneLine.trim().slice(0, -2), true) + '</div>');
         continue;
       }
-      buf.push(oneLine);
+      if (oneLine.trim()) buf.push(oneLine);
       while (i < lines.length && !/\$\$\s*$/.test(lines[i])) { buf.push(lines[i]); i++; }
-      const lastLine = (lines[i] || '').replace(/\$\$\s*$/, '');
-      if (lastLine.trim()) buf.push(lastLine);
-      i++;
+      if (i < lines.length) {
+        const lastLine = lines[i].replace(/\$\$\s*$/, '');
+        if (lastLine.trim()) buf.push(lastLine);
+        i++;
+      }
       out.push('<div class="math-block">' + texHTML(buf.join('\n'), true) + '</div>');
       continue;
     }
@@ -664,13 +691,17 @@ const fileUrl = (u) => (!u ? '' : (/^https?:\/\//.test(u) ? u : base() + u));
 async function api(path, opts = {}) {
   const ctrl = opts.signal ? null : new AbortController();
   const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeout || 30000) : null;
+  const method = (opts.method || 'GET').toUpperCase();
+  const body = opts.raw || (opts.body ? JSON.stringify(opts.body) : undefined);
+  const headers = { 'x-token': LS.token };
+  if (body !== undefined || opts.mime) headers['content-type'] = opts.mime || 'application/json';
   try {
     return await fetch(base() + path, {
-      method: opts.method || 'GET',
-      headers: { 'content-type': opts.mime || 'application/json', 'x-token': LS.token },
+      method,
+      headers,
       credentials: 'include',
       cache: 'no-store',
-      body: opts.raw || (opts.body ? JSON.stringify(opts.body) : undefined),
+      body,
       signal: opts.signal || (ctrl && ctrl.signal),
     });
   } finally {
@@ -722,6 +753,12 @@ $('#loginOk').addEventListener('click', async () => {
     $('#loginPinyin').value = '';
     sessionEpoch += 1;
     LS.token = data.token; LS.name = data.name; LS.role = data.role;
+    if (typeof data.hasPassword === 'boolean') state.hasPassword = data.hasPassword;
+    else {
+      api('/me').then((r) => (r.ok ? r.json() : null)).then((j) => {
+        if (j) state.hasPassword = !!j.hasPassword;
+      }).catch(() => {});
+    }
     $('#dlgLogin').hidden = true;
     renderIdentity(); renderModels();
     await bootData();
@@ -734,7 +771,23 @@ $('#loginOk').addEventListener('click', async () => {
 function logout() {
   sessionEpoch += 1;
   stopSync();
+  stopMonitorTimer();
+  clearTimeout(settingsTimer); settingsTimer = null;
+  clearTimeout(codeSaveTimer); codeSaveTimer = null;
+  clearTimeout(dimsConvTimer); dimsConvTimer = 0;
+  clearTimeout(usageTimer); usageTimer = null;
+  clearInterval(handoffTimer); handoffTimer = 0;
+  clearInterval(thinkingTimer); thinkingTimer = 0;
   try { if (state.controller) state.controller.abort(); } catch {}
+  state.controller = null;
+  state.currentRunId = null;
+  state.bgRun = false;
+  state.finishPromise = null;
+  state.hasPassword = false;
+  pluginSession = null;
+  pluginOrigin = null;
+  pluginItems = [];
+  pendingSaves.clear();
   try { localStorage.removeItem(draftKey()); localStorage.removeItem(scopedKey('convs.cache')); } catch {}
   LS.token = ''; LS.role = ''; LS.name = '';
   clearLegacyKeys();
@@ -742,6 +795,12 @@ function logout() {
   state.attachments = []; state.pendingSkill = null; state.editing = null;
   state.streaming = false; state.skills = []; state.tools = [];
   saveStates.clear(); saveQueues.clear();
+  try { closeArtifactPane(); } catch {}
+  try { closeCodePane(); } catch {}
+  const pv = $('#plugView');
+  if (pv) pv.hidden = true;
+  const pf = $('#plugFrame');
+  if (pf) pf.src = 'about:blank';
   thread.textContent = ''; listBox.textContent = '';
   $('#empty').hidden = false;
   renderIdentity();
@@ -854,6 +913,7 @@ function recentArtifacts(limit) {
 }
 
 function openArtifact(it) {
+  if (state.streaming) return;
   state.currentId = it.convId;
   const cv = current();
   if (!cv) return;
@@ -1080,11 +1140,16 @@ async function loadProjects() {
   for (const p of state.projects) if (state.open[p.id] === undefined) state.open[p.id] = true;
 }
 
+function isConvDirty(id) {
+  const rec = saveStates.get(id);
+  return !!((rec && ['pending', 'failed', 'conflict'].includes(rec.state)) || saveQueues.has(id) || pendingSaves.has(id));
+}
+
 async function loadConvs() {
   const epoch = sessionEpoch;
   let r;
-  try { r = await api('/convs'); } catch { return false; }   // 超时/断网保留缓存
-  if (epoch !== sessionEpoch) return false;                  // 账号已切换：丢弃旧响应
+  try { r = await api('/convs'); } catch { return false; }
+  if (epoch !== sessionEpoch) return false;
   if (r.status === 401) { logout(); return false; }
   if (!r.ok) return false;
   const data = await r.json().catch(() => null);
@@ -1092,23 +1157,20 @@ async function loadConvs() {
   if (epoch !== sessionEpoch) return false;
   const before = state.convs.slice();
   state.convs = (data.conversations || []).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  for (const cv of state.convs) if (!Array.isArray(cv.files)) cv.files = [];
+  for (const cv of state.convs) {
+    if (!Array.isArray(cv.files)) cv.files = [];
+    cv.__savedMsgCount = Array.isArray(cv.messages) ? cv.messages.length : 0;
+  }
 
-  // 本地有更新但还没写完的会话，别被服务端旧数据盖掉（否则刚发的消息会“消失”）
   const localNewer = new Map();
   for (const c of before) if ((c.updatedAt || 0) > 0) localNewer.set(c.id, c);
-  const isDirty = (id) => {
-    const rec = saveStates.get(id);
-    return !!((rec && ['pending', 'failed', 'conflict'].includes(rec.state)) || saveQueues.has(id));
-  };
   state.convs = state.convs.map((s) => {
     const l = localNewer.get(s.id);
     if (!l) return s;
-    const dirty = isDirty(s.id);
+    const dirty = isConvDirty(s.id);
     const newer = (l.updatedAt || 0) > (s.updatedAt || 0) + 800 && Array.isArray(l.messages) && l.messages.length;
     if (!dirty && !newer) return s;
-    // 有未解决编辑/冲突/正在保存：保留本地工作副本（标题/正文/文件/版本），不被轮询覆盖
-    return { ...s, title: l.title, messages: l.messages, files: l.files || s.files, settings: l.settings || s.settings, rev: l.rev, updatedAt: l.updatedAt };
+    return { ...s, title: l.title, messages: l.messages, files: l.files || s.files, settings: l.settings || s.settings, rev: l.rev, updatedAt: l.updatedAt, __savedMsgCount: l.__savedMsgCount };
   });
   // 一次性把会话里记录的 5.6 Terra / Luna 升到 6.1 Terra（中等思考）
   if (!localStorage.getItem('ai.convModelMigrated61')) {
@@ -1417,20 +1479,34 @@ async function doSaveConv(conv, extra) {
       try { return await doSaveConv(conv, extra); } finally { delete conv.__retry428; }
     }
   }
-  if (res.status === 409 && !conv.__retry409) {
+  if (res.status === 409) {
     const j = await res.json().catch(() => ({}));
-    // 冲突时合并服务器最新内容 + 本地未保存内容，然后带新版本重试一次，避免回复/图片被静默丢弃
+    if (conv.__retry409) {
+      conv.__conflict = true;
+      conv.__serverRev = Number.isFinite(Number(j.rev)) ? Number(j.rev) : (j.conversation && Number.isFinite(Number(j.conversation.rev)) ? Number(j.conversation.rev) : null);
+      setSaveState(conv, 'conflict', '', { serverRev: conv.__serverRev });
+      return { ok: false, conflict: true };
+    }
     let srv = j.conversation || null;
     if (!srv) {
       try {
         const rr = await api('/convs/' + encodeURIComponent(conv.id));
         if (rr.ok) { const jj = await rr.json().catch(() => ({})); srv = jj.conversation || null; }
-      } catch (e) {}
+      } catch {}
     }
     if (srv) {
-      const key = (m) => String(m && m.role) + '|' + String((m && m.text) || '') + '|' + ((m && m.images) || []).join(',');
       const serverMsgs = Array.isArray(srv.messages) ? srv.messages : [];
       const localMsgs = Array.isArray(conv.messages) ? conv.messages : [];
+      const srvCut = (typeof srv.cutIndex === 'number' && srv.cutIndex >= 0) ? srv.cutIndex : null;
+      const locCut = (typeof conv.cutIndex === 'number' && conv.cutIndex >= 0) ? conv.cutIndex : null;
+      const shrunk = localMsgs.length < serverMsgs.length || (typeof conv.__savedMsgCount === 'number' && localMsgs.length < conv.__savedMsgCount);
+      if (shrunk || srvCut !== locCut) {
+        conv.__conflict = true;
+        conv.__serverRev = Number.isFinite(Number(srv.rev)) ? Number(srv.rev) : null;
+        setSaveState(conv, 'conflict', '对话内容在别处有改动', { serverRev: conv.__serverRev });
+        return { ok: false, conflict: true };
+      }
+      const key = (m) => String(m && m.role) + '|' + String((m && m.text) || '') + '|' + ((m && m.images) || []).join(',');
       const seen = new Set(serverMsgs.map(key));
       const mergedMsgs = serverMsgs.concat(localMsgs.filter((m) => !seen.has(key(m)))).slice(-400);
       const serverFiles = Array.isArray(srv.files) ? srv.files : [];
@@ -1451,7 +1527,6 @@ async function doSaveConv(conv, extra) {
       conv.__retry409 = true;
       try { return await doSaveConv(conv, extra); } finally { delete conv.__retry409; }
     }
-    // 无法取得服务器内容：保留原冲突处理
     conv.__conflict = true;
     conv.__serverRev = Number.isFinite(Number(j.rev)) ? Number(j.rev) : null;
     setSaveState(conv, 'conflict', '', { serverRev: conv.__serverRev });
@@ -1461,6 +1536,7 @@ async function doSaveConv(conv, extra) {
     let msg = '保存失败（HTTP ' + res.status + '）';
     try { const j = await res.json(); if (j && j.error) msg = j.error; } catch {}
     setSaveState(conv, 'failed', msg);
+    if (res.status >= 500) pendingSaves.set(conv.id, conv);
     return { ok: false, error: msg };
   }
   const j = await res.json().catch(() => ({}));
@@ -1468,6 +1544,7 @@ async function doSaveConv(conv, extra) {
     conv.rev = j.conversation.rev;
     conv.updatedAt = j.conversation.updatedAt;
   }
+  conv.__savedMsgCount = Array.isArray(conv.messages) ? conv.messages.length : 0;
   conv.__lastSaved = snapshot;
   conv.__serverRev = null;
   // 保存期间又有新改动：只确认这份快照，剩下的继续排队
@@ -1588,7 +1665,7 @@ function convRow(cv) {
   act.innerHTML = ic('ellipsis', 15);
   act.addEventListener('click', (e) => {
     e.stopPropagation();
-    // 先记下位置：下面会重渲染，这个按钮会被替换掉
+    if (state.streaming) return;
     const r = act.getBoundingClientRect();
     state.currentId = cv.id;
     applyConvSettings(cv);
@@ -1627,13 +1704,15 @@ function convRow(cv) {
     renderAll();
     closeNav();
   });
-  // 右键也能开会话菜单
-  row.addEventListener('keydown', (e) => {
+  row.addEventListener('keydown', async (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
+      if (state.streaming) return;
+      if (cv.__stale) await ensureFreshConv(cv);
       state.view = 'chat';
       state.currentId = cv.id;
-      applyConvSettings(cv);
+      const cur = state.convs.find((c) => c.id === cv.id) || cv;
+      applyConvSettings(cur);
       renderAll();
       closeNav();
     }
@@ -1641,6 +1720,7 @@ function convRow(cv) {
 
   row.addEventListener('contextmenu', (e) => {
     e.preventDefault();
+    if (state.streaming) return;
     const r = act.getBoundingClientRect();
     state.currentId = cv.id;
     applyConvSettings(cv);
@@ -1845,7 +1925,21 @@ async function regenerateFrom(idx) {
   msgs.splice(u, msgs.length - u);
   await saveConv(cv);
   renderAll();
-  sendChat(text, imgs.length ? { refImages: imgs } : {});
+  const decision = decideRoute({
+    text,
+    hasAttach: imgs.length > 0,
+    attachUrl: imgs[0] || null,
+    attachUrls: imgs,
+    gifMode: state.gifMode,
+    imageMode: state.imageMode,
+  });
+  if (decision.route === 'gif') {
+    sendChat(text || '把这张图做成动图', { draw: true, gif: true, refImages: decision.ref || undefined });
+  } else if (decision.route === 'draw') {
+    sendChat(text || '画一张图', { draw: true, refImages: decision.ref || undefined });
+  } else {
+    sendChat(text, imgs.length ? { refImages: imgs } : {});
+  }
 }
 
 /* ---------------- 命令面板 ---------------- */
@@ -1944,6 +2038,7 @@ function renderPalette(q) {
         b.append(el('span', 'k', when(cv.updatedAt)));
         b.addEventListener('click', () => {
           closePalette();
+          if (state.streaming) return;
           state.view = 'chat';
           state.currentId = cv.id;
           applyConvSettings(cv);
@@ -2009,12 +2104,11 @@ function palMove(step) {
 }
 
 $('#palInput').addEventListener('keydown', (e) => {
-  if (e.key === 'ArrowDown') { e.preventDefault(); palMove(1); return; }
-  if (e.key === 'ArrowUp') { e.preventDefault(); palMove(-1); return; }
   if (e.key === 'Enter') {
+    e.preventDefault();
     pushRecentSearch($('#palInput').value);
-    const first = $('#palList .pal-item');
-    if (first) first.click();
+    const active = $('#palList .pal-item.on') || $('#palList .pal-item');
+    if (active) active.click();
   }
 });
 $('#dlgPal').addEventListener('click', (e) => { if (e.target.id === 'dlgPal') closePalette(); });
@@ -2030,7 +2124,7 @@ $('#brandMenu').addEventListener('click', (e) => {
 });
 
 /* ---------------- 设置（左导航） ---------------- */
-const SET_TABS = [
+const BASE_SET_TABS = [
   ['appearance', '外观'],
   ['ins', '自定义指令'],
   ['skills', '技能'],
@@ -2043,7 +2137,13 @@ const SET_TABS = [
   ['keys', '快捷键'],
   ['data', '数据'],
 ];
-if (LS.role === 'admin') SET_TABS.push(['audit', '审计'], ['monitor', '监控']);
+function currentSetTabs() {
+  return LS.role === 'admin' ? BASE_SET_TABS.concat([['audit', '审计'], ['monitor', '监控']]) : BASE_SET_TABS;
+}
+let monitorTimer = null;
+function stopMonitorTimer() {
+  if (monitorTimer) { clearInterval(monitorTimer); monitorTimer = null; }
+}
 
 /** 把已有的小弹窗内容搬进设置面板（保留原有事件） */
 const SET_SRC = { ins: 'dlgIns', users: 'dlgUsers', cfg: 'dlgCfg', usage: 'dlgUsage' };
@@ -2104,7 +2204,7 @@ function renderSetNav(active) {
   const nav = $('#setNav');
   if (!nav) return;
   nav.textContent = '';
-  for (const [k, label] of SET_TABS) {
+  for (const [k, label] of currentSetTabs()) {
     const b = el('button', 'set-item' + (k === active ? ' on' : ''), label);
     b.type = 'button';
     b.addEventListener('click', () => openSettings(k));
@@ -2471,6 +2571,7 @@ async function importSkills(file) {
 }
 
 function mountPane(key) {
+  stopMonitorTimer();
   const pane = document.querySelector('.set-pane[data-pane="' + key + '"]');
   if (!pane) return;
   if (key === 'appearance') {
@@ -2480,8 +2581,9 @@ function mountPane(key) {
       const p = el('p', 'set-hint', '主题跟随系统或手动指定。');
       const row = el('div', 'set-row');
       for (const [k, label] of [['auto', '跟随系统'], ['light', '浅色'], ['dark', '深色']]) {
-        const b = el('button', 'set-chip' + (LS.theme === k ? ' on' : ''), label);
+        const b = el('button', 'set-chip', label);
         b.type = 'button';
+        b.dataset.theme = k;
         b.addEventListener('click', () => {
           LS.theme = k;
           applyTheme();
@@ -2494,8 +2596,9 @@ function mountPane(key) {
       h2.style.marginTop = '18px';
       const row2 = el('div', 'set-row wrap');
       for (const size of [14, 15, 16]) {
-        const b = el('button', 'set-chip' + ((LS.font || 16) === size ? ' on' : ''), size + 'px');
+        const b = el('button', 'set-chip', size + 'px');
         b.type = 'button';
+        b.dataset.font = String(size);
         b.addEventListener('click', () => {
           LS.font = size;
           applyTheme();
@@ -2504,8 +2607,12 @@ function mountPane(key) {
         });
         row2.append(b);
       }
-      pane.append(h, p, row, h2, row2);
+      const fontSettings = el('div', 'set-row');
+      pane.append(h, p, row, h2, row2, fontSettings);
+      if (typeof mountInterfaceFontSettings === 'function') mountInterfaceFontSettings(fontSettings);
     }
+    pane.querySelectorAll('[data-theme]').forEach((b) => b.classList.toggle('on', b.dataset.theme === LS.theme));
+    pane.querySelectorAll('[data-font]').forEach((b) => b.classList.toggle('on', Number(b.dataset.font) === (LS.font || 16)));
     return;
   }
   if (key === 'account') {
@@ -2528,16 +2635,26 @@ function mountPane(key) {
     const out = el('button', 'set-chip', '退出登录');
     out.type = 'button';
     out.addEventListener('click', () => { $('#dlgSet').hidden = true; $('#logoutBtn').click(); });
-    const pwd = el('button', 'set-chip', '设置个人密码');
+    const pwd = el('button', 'set-chip', state.hasPassword ? '修改个人密码' : '设置个人密码');
     pwd.type = 'button';
     pwd.addEventListener('click', async () => {
-      const p1 = prompt('设置个人密码（至少 8 位；设置后共享口令不能再登录这个名字）');
+      let currentPassword;
+      if (state.hasPassword) {
+        currentPassword = prompt('请输入当前个人密码');
+        if (!currentPassword) return;
+      }
+      const p1 = prompt(state.hasPassword ? '设置新个人密码（至少 8 位）' : '设置个人密码（至少 8 位；设置后共享口令不能再登录这个名字）');
       if (!p1) return;
       if (p1.length < 8) { flashHint('至少 8 位'); return; }
       const p2 = prompt('再输一次');
       if (p2 !== p1) { flashHint('两次不一样'); return; }
-      const r = await api('/account/password', { method: 'POST', body: { password: p1 } });
+      const body = state.hasPassword ? { currentPassword, password: p1 } : { password: p1 };
+      const r = await api('/account/password', { method: 'POST', body });
       const j = await r.json().catch(() => ({}));
+      if (r.ok) {
+        state.hasPassword = true;
+        pwd.textContent = '修改个人密码';
+      }
       flashHint(r.ok ? '已设置个人密码' : (j.error || '设置失败'));
     });
     acts.append(rename, pwd, out);
@@ -2646,6 +2763,7 @@ function mountPane(key) {
     return;
   }
   if (key === 'monitor') {
+    pane.textContent = '';
     pane.append(el('h3', null, '运行监控'));
     pane.append(el('p', 'set-hint', '请求量、错误率、延迟与上游 5xx；每 15 秒刷新。'));
     const box = el('div', 'mon-box');
@@ -2670,16 +2788,14 @@ function mountPane(key) {
       }
     };
     const load = async () => {
-      try { render(await (await api('/metrics')).json()); } catch (e) { render(null); }
+      try { render(await (await api('/metrics')).json()); } catch { render(null); }
     };
     load();
-    const timer = setInterval(load, 15000);
-    const dlg = $('#dlgSet');
-    const clear = () => { clearInterval(timer); dlg.removeEventListener('click', clear); };
-    dlg.addEventListener('click', clear);
+    monitorTimer = setInterval(load, 15000);
     return;
   }
   if (key === 'audit') {
+    pane.textContent = '';
     pane.append(el('h3', null, '审计日志'));
     pane.append(el('p', 'set-hint', '最近 50 条技能/工具/分享变更，只有管理员能看。'));
     const box = el('div', 'audit-list');
@@ -2832,22 +2948,22 @@ async function mountUsersPane(pane) {
 }
 let settingsReturnFocus = null;
 function closeSettings() {
+  stopMonitorTimer();
   const d = $('#dlgSet');
   if (d) d.hidden = true;
   let el = settingsReturnFocus;
   if (!el || el.offsetParent === null) el = document.getElementById('meBtn');
-  if (el && el.focus) { try { el.focus(); } catch (e) {} }
+  if (el && el.focus) { try { el.focus(); } catch {} }
 }
 function openSettings(tab) {
   if (document.activeElement && document.activeElement !== document.body) settingsReturnFocus = document.activeElement;
-  // 「用量」没有独立的设置面板，真正的明细在 #dlgUsage 里；直接打开那个对话框
   if (tab === 'usage') {
     Promise.resolve(refreshUsage()).then(() => { renderUsageDialog(); $('#dlgUsage').hidden = false; }).catch(() => {});
     return;
   }
   const ov = $('#dlgSet');
   ov.hidden = false;
-  const key = SET_TABS.some(([k]) => k === tab) ? tab : 'appearance';
+  const key = currentSetTabs().some(([k]) => k === tab) ? tab : 'appearance';
   renderSetNav(key);
   for (const p of document.querySelectorAll('.set-pane')) p.hidden = p.dataset.pane !== key;
   mountPane(key);
@@ -3207,9 +3323,12 @@ function fileNameFrom(u, mime) {
 
 async function fetchImageBlob(u) {
   const url = new URL(fileUrl(u), location.href);
-  const privateFile = url.origin === new URL(base(), location.href).origin && /^\/(oss|files)\//.test(url.pathname);
-  const path = url.pathname.replace(/^\/oss\/(?!raw\/)/, '/oss/raw/') + url.search;
-  const r = privateFile ? await api(path, { timeout: 60000 }) : await fetch(url, { credentials: 'omit' });
+  const baseHref = new URL(base() + '/', location.href).href;
+  const relPath = url.href.startsWith(baseHref) ? '/' + url.href.slice(baseHref.length) : '';
+  const relPathname = relPath.split(/[?#]/)[0];
+  const privateFile = !!relPath && /^\/(oss|files)\//.test(relPathname);
+  const apiPath = privateFile ? relPathname.replace(/^\/oss\/(?!raw\/)/, '/oss/raw/') + url.search : '';
+  const r = privateFile ? await api(apiPath, { timeout: 60000 }) : await fetch(url, { credentials: 'omit' });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return await r.blob();
 }
@@ -3267,13 +3386,15 @@ function lightboxNav(step) {
     $('#lightboxImg').src = fileUrl(nx);
     return;
   }
-  const imgs = [...document.querySelectorAll('.msg .imgbox img')].map((i) => i.getAttribute('src') || '');
-  const urls = imgs.map((s) => s.split('/').pop()).filter(Boolean);
-  const cur = String(lightboxUrl).split('/').pop();
-  let i = urls.indexOf(cur);
+  const imgs = [...document.querySelectorAll('.msg .imgbox img')]
+    .map((i) => i.dataset.src || i.currentSrc || i.getAttribute('src') || '')
+    .filter(Boolean);
+  if (!imgs.length) return;
+  const curFull = fileUrl(lightboxUrl);
+  let i = imgs.findIndex((u) => u === lightboxUrl || fileUrl(u) === curFull);
   if (i < 0) return;
-  i = (i + step + urls.length) % urls.length;
-  lightboxUrl = urls[i];
+  i = (i + step + imgs.length) % imgs.length;
+  lightboxUrl = imgs[i];
   $('#lightboxImg').src = fileUrl(lightboxUrl);
 }
 document.addEventListener('keydown', (e) => {
@@ -3773,8 +3894,8 @@ function renderModels() {
 
   const active = activeModels();
   const current = active.length ? active : list;
+  if (!modelPinned && !list.includes(LS.model) && list.length) LS.model = current[0] || list[0];
 
-  // 首页菜单列出常用模型（GPT 与 Gemini 分组）；「更多模型」里放剩下的
   const gptHome = current.filter((id) => !isGem(id));
   const gemHome = current.filter(isGem);
   for (const id of gptHome) box.append(modelRow(id, !isActiveModel(id)));
@@ -3782,7 +3903,6 @@ function renderModels() {
     if (gptHome.length) box.append(el('div', 'mp-sect sub', 'Google Gemini'));
     for (const id of gemHome) box.append(modelRow(id, false));
   }
-  if (!modelPinned && !list.includes(LS.model) && list.length) LS.model = current[0] || list[0];
 
   $('#modelName').textContent = labelOf(LS.model);
   const mm = $('#moreModels');
@@ -3918,7 +4038,8 @@ function humanError(msg) {
 }
 
 async function sendChat(text, opts = {}) {
-  clearTimeout(settingsTimer);   // 别让流式前的设置保存和本轮文件写入抢 rev
+  if (state.streaming) return;
+  clearTimeout(settingsTimer);
   let cv = current();
   if (!cv) {
     // 新会话要先建号；断网/服务不可达时别把用户这句话吞掉
@@ -3950,13 +4071,13 @@ async function sendChat(text, opts = {}) {
   state.attachments = [];
   renderAttach();
 
-  // 每个请求都建一条任务记录：刷新后仍能看到状态/取消意图
   let runId = null;
   try {
     const rr = await api('/runs', { method: 'POST', body: { conversationId: cv.id, requestKey: newRunKey(), title: cv.title } });
     if (rr.ok) { const jj = await rr.json().catch(() => ({})); runId = jj.run && jj.run.id; }
-  } catch (e) {}
-  state.currentRunId = runId || null;
+  } catch {}
+  const myRunId = runId || null;
+  state.currentRunId = myRunId;
 
   // 画图模式且没有附件：走对话模型 + 图像工具，这样能看到上文
   const drawMode = !!opts.draw || !!state.imageMode;
@@ -4060,7 +4181,9 @@ async function sendChat(text, opts = {}) {
 
   setBusy(true);
   showThinking(gifAsk ? '正在生成动图' : (drawMode ? '正在画图' : '正在思考'));
-  state.controller = new AbortController();
+  const myController = new AbortController();
+  state.controller = myController;
+  let myBgRun = false;
 
   let acc = '';
   let raf = 0;
@@ -4157,19 +4280,37 @@ function hideThinking() {
         })),
     };
 
-    // 后台任务模式：服务端独立执行，前端轮询进度；关页任务继续
     if (runId && !drawMode && !gifAsk) {
-      const started = await api('/runs/' + encodeURIComponent(runId) + '/start', { method: 'POST', body: { payload: reqBody } });
+      const started = await api('/runs/' + encodeURIComponent(runId) + '/start', { method: 'POST', signal: myController.signal, body: { payload: reqBody } });
+      if (started.status === 401) {
+        logout();
+        throw Object.assign(new Error('登录过期了'), { status: 401 });
+      }
       if (started.ok) {
+        myBgRun = true;
         state.bgRun = true;
         let st = 'running';
         let runErr = null;
-        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        let pollErrs = 0;
+        const sleep = (ms) => new Promise((resolve) => {
+          if (myController.signal.aborted) { resolve(); return; }
+          const onAbort = () => { clearTimeout(t); resolve(); };
+          const t = setTimeout(() => { myController.signal.removeEventListener('abort', onAbort); resolve(); }, ms);
+          myController.signal.addEventListener('abort', onAbort, { once: true });
+        });
         for (;;) {
-          if (state.controller && state.controller.signal.aborted) break;
+          if (myController.signal.aborted) break;
           try {
-            const pr = await api('/runs/' + encodeURIComponent(runId) + '/progress');
+            const pr = await api('/runs/' + encodeURIComponent(runId) + '/progress', { signal: myController.signal });
+            if (pr.status === 401) {
+              logout();
+              throw Object.assign(new Error('登录过期了'), { status: 401 });
+            }
+            if (pr.status === 404) {
+              throw new Error('任务不存在或已过期');
+            }
             if (pr.ok) {
+              pollErrs = 0;
               const j = await pr.json().catch(() => ({}));
               if (j.status) st = j.status;
               if (j.error) runErr = j.error;
@@ -4180,12 +4321,19 @@ function hideThinking() {
               }
               if (Array.isArray(o.images) && o.images.length) reply.images = o.images.slice(0, 8);
               if (Array.isArray(o.imgPrompts) && o.imgPrompts.length) reply.imgPrompts = o.imgPrompts.slice(0, 10);
+            } else {
+              pollErrs += 1;
+              if (pollErrs >= 10) throw new Error('轮询任务进度连续失败（HTTP ' + pr.status + '）');
             }
-          } catch (e) {}
+          } catch (e) {
+            if (myController.signal.aborted || e?.name === 'AbortError' || e?.status === 401 || /任务不存在|连续失败/.test(String(e?.message || ''))) throw e;
+            pollErrs += 1;
+            if (pollErrs >= 10) throw new Error('轮询任务进度连续失败：' + (e?.message || '网络错误'));
+          }
           if (['succeeded', 'failed', 'cancelled', 'interrupted'].includes(st)) break;
           await sleep(650);
         }
-        if (st === 'cancelled' || (state.controller && state.controller.signal.aborted)) {
+        if (st === 'cancelled' || myController.signal.aborted) {
           throw Object.assign(new Error('已取消'), { name: 'AbortError' });
         }
         if (st === 'failed') throw new Error(runErr || '任务失败');
@@ -4193,7 +4341,7 @@ function hideThinking() {
       }
     }
 
-    const res = await api('/chat', { method: 'POST', signal: state.controller.signal, body: reqBody });
+    const res = await api('/chat', { method: 'POST', signal: myController.signal, body: reqBody });
     if (!res.ok) {
       let d = null; try { d = await res.json(); } catch {}
       throw Object.assign(new Error(errText(res.status, d)), { status: res.status });
@@ -4364,7 +4512,7 @@ function hideThinking() {
    */
   const fallbackImage = async () => {
     if (!(drawMode || gifAsk) || (reply.images || []).length) return false;
-    const sig = state.controller && state.controller.signal;
+    const sig = myController.signal;
     if (sig && sig.aborted) return false;
     try {
       if (gifAsk) {
@@ -4383,7 +4531,7 @@ function hideThinking() {
           model: LS.draw.model || undefined,
           promptModel: drawPromptModel,
           rewritePrompt: drawPromptModel !== 'chat',
-          size: LS.draw.size, quality: LS.draw.quality,
+          size: drawSize, quality: LS.draw.quality,
           format: LS.draw.format === 'gif' ? 'png' : LS.draw.format,
           n: Math.max(countImages(text), LS.draw.n || 1),
           compression: LS.draw.compression,
@@ -4471,46 +4619,52 @@ function hideThinking() {
       if (e && e.status === 401) logout();
     }
   } finally {
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
     if (state.pendingSkill) { state.pendingSkill = null; renderSkillChip(); }
     if (reply && typeof reply.text === 'string') reply.text = collectMemories(reply.text);
     hideThinking();
-    state.controller = null;
-    // 先解锁输入再落盘：收尾那一两秒里用户按发送，不该被当成「停止」
-    setBusy(false);
-    // 服务端写文件/附件会推进 rev；保存前拉一次最新版本，避免用旧 baseRev 撞 409
-    if (cv && cv.__serverFileRev) {
-      try {
-        const rr = await api('/convs/' + encodeURIComponent(cv.id));
-        if (rr.ok) { const jj = await rr.json(); if (jj.conversation && Number.isFinite(Number(jj.conversation.rev))) cv.rev = Number(jj.conversation.rev); }
-      } catch (e) {}
-      cv.__serverFileRev = false;
+    if (state.controller === myController) state.controller = null;
+    if (state.currentRunId === myRunId) state.currentRunId = null;
+    try {
+      if (cv && cv.__serverFileRev) {
+        try {
+          const rr = await api('/convs/' + encodeURIComponent(cv.id));
+          if (rr.ok) { const jj = await rr.json(); if (jj.conversation && Number.isFinite(Number(jj.conversation.rev))) cv.rev = Number(jj.conversation.rev); }
+        } catch {}
+        cv.__serverFileRev = false;
+      }
+      if (myBgRun) {
+        state.bgRun = false;
+        const myFinishPromise = (async () => {
+          try {
+            const rr = await api('/convs/' + encodeURIComponent(cv.id));
+            if (rr.ok) {
+              const jj = await rr.json();
+              if (jj.conversation) {
+                const idx = state.convs.findIndex((c) => c.id === cv.id);
+                if (idx >= 0) state.convs[idx] = jj.conversation; else state.convs.unshift(jj.conversation);
+                setSaveState(jj.conversation, 'saved');
+                pingTabs();
+              }
+            }
+          } catch {}
+        })();
+        state.finishPromise = myFinishPromise;
+        await myFinishPromise;
+        if (state.finishPromise === myFinishPromise) state.finishPromise = null;
+        loadRuns();
+        renderAll();
+      } else {
+        const myFinishPromise = saveConv(cv);
+        state.finishPromise = myFinishPromise;
+        await myFinishPromise;
+        if (state.finishPromise === myFinishPromise) state.finishPromise = null;
+        loadRuns();
+        renderAll();
+      }
+    } finally {
+      if (!state.controller) setBusy(false);
     }
-    state.currentRunId = null;
-    if (state.bgRun) {
-      // 服务端已经把 user/assistant 写回会话：重新拉取，别再用本地副本覆盖
-      state.bgRun = false;
-      try {
-        const rr = await api('/convs/' + encodeURIComponent(cv.id));
-        if (rr.ok) {
-          const jj = await rr.json();
-          if (jj.conversation) {
-            const idx = state.convs.findIndex((c) => c.id === cv.id);
-            if (idx >= 0) state.convs[idx] = jj.conversation; else state.convs.unshift(jj.conversation);
-            setSaveState(jj.conversation, 'saved');
-            pingTabs();
-          }
-        }
-      } catch (e) {}
-      loadRuns();
-      renderAll();
-    } else {
-      state.finishPromise = saveConv(cv);
-      await state.finishPromise;
-      state.finishPromise = null;
-      loadRuns();
-      renderAll();
-    }
-    // 模型写完文件后，右侧产物面板跟着刷新
     if (!$('#artPane').hidden) renderArtifact();
     scheduleUsage();
     if (stickBottom) scrollBox.scrollTop = scrollBox.scrollHeight;
@@ -4627,49 +4781,51 @@ async function shrinkImage(file) {
   try {
     if (!/^image\/(png|jpe?g|webp)$/.test(file.type)) return { file, mode: 'raw', detail: 0 };
     const bmp = await createImageBitmap(file);
-    const detail = detailScore(bmp);
-    const fidelity = state.fidelity || detail >= DETAIL_THRESHOLD;
+    try {
+      const detail = detailScore(bmp);
+      const fidelity = state.fidelity || detail >= DETAIL_THRESHOLD;
 
-    const encode = async (maxEdge, quality, keepPngOk) => {
-      const scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(bmp.width * scale));
-      canvas.height = Math.max(1, Math.round(bmp.height * scale));
-      const ctx = canvas.getContext('2d');
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-      // 只在源图本来就不大时保留 PNG（大 PNG 重编码又慢又大，纯浪费）
-      const keepPng = keepPngOk && /png/i.test(file.type) && file.size < NORMAL_CAP;
-      const type = keepPng ? 'image/png' : 'image/jpeg';
-      const blob = await new Promise(r => canvas.toBlob(r, type, quality));
-      if (!blob) return null;
-      const ext = keepPng ? '.png' : '.jpg';
-      return new File([blob], (file.name || 'image').replace(/\.\w+$/, '') + ext, { type });
-    };
+      const encode = async (maxEdge, quality, keepPngOk) => {
+        const scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(bmp.width * scale));
+        canvas.height = Math.max(1, Math.round(bmp.height * scale));
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+        const keepPng = keepPngOk && /png/i.test(file.type) && file.size < NORMAL_CAP;
+        const type = keepPng ? 'image/png' : 'image/jpeg';
+        const blob = await new Promise(r => canvas.toBlob(r, type, quality));
+        if (!blob) return null;
+        const ext = keepPng ? '.png' : '.jpg';
+        return new File([blob], (file.name || 'image').replace(/\.\w+$/, '') + ext, { type });
+      };
 
-    let out = null;
-    if (fidelity) {
-      out = await encode(2048, 0.95, true);
-      if (out && out.size > FIDELITY_CAP) {
-        const j = await encode(2048, 0.95, false);
-        if (j && j.size < out.size) out = j;
+      let out = null;
+      if (fidelity) {
+        out = await encode(2048, 0.95, true);
+        if (out && out.size > FIDELITY_CAP) {
+          const j = await encode(2048, 0.95, false);
+          if (j && j.size < out.size) out = j;
+        }
+        if (out && out.size > FIDELITY_CAP) {
+          const j2 = await encode(1800, 0.92, false);
+          if (j2 && j2.size < out.size) out = j2;
+        }
+      } else {
+        out = await encode(2048, 0.9, true);
+        for (const [edge, q] of [[1600, 0.85], [1280, 0.8]]) {
+          if (out && out.size <= NORMAL_CAP) break;
+          const next = await encode(edge, q, false);
+          if (next && next.size < out.size) out = next;
+        }
       }
-      if (out && out.size > FIDELITY_CAP) {
-        const j2 = await encode(1800, 0.92, false);
-        if (j2 && j2.size < out.size) out = j2;
-      }
-    } else {
-      out = await encode(2048, 0.9, true);
-      for (const [edge, q] of [[1600, 0.85], [1280, 0.8]]) {
-        if (out && out.size <= NORMAL_CAP) break;
-        const next = await encode(edge, q, false);
-        if (next && next.size < out.size) out = next;
-      }
+
+      if (!out || out.size >= file.size) out = file;
+      return { file: out, mode: fidelity ? 'fidelity' : 'normal', detail };
+    } finally {
+      bmp.close();
     }
-
-    // 压完反而更大就别压了（原图本来就不大时常见）
-    if (!out || out.size >= file.size) out = file;
-    return { file: out, mode: fidelity ? 'fidelity' : 'normal', detail };
   } catch {
     return { file, mode: 'raw', detail: 0 };
   }
@@ -4702,8 +4858,15 @@ async function uploadChunked(dataUrl, mime, onProgress) {
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) { prog[i] = e.loaded / e.total; tick(); }
     };
-    xhr.onload = () => { prog[i] = 1; tick(); resolve(); };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        prog[i] = 1; tick(); resolve();
+      } else {
+        reject(new Error('分片 ' + (i + 1) + ' 上传失败（HTTP ' + xhr.status + '）'));
+      }
+    };
     xhr.onerror = () => reject(new Error('分片 ' + (i + 1) + ' 上传失败'));
+    xhr.ontimeout = () => reject(new Error('分片 ' + (i + 1) + ' 上传超时'));
     xhr.timeout = 180000;
     xhr.send(JSON.stringify({ id: ij.id, index: i, b64: part }));
   })));
@@ -5137,12 +5300,12 @@ function inlineAssets(html, files) {
   out = out.replace(/<link\b[^>]*href=["']([^"']+)["'][^>]*>/gi, (m, href) => {
     if (/^(https?:)?\/\//i.test(href) || /^data:/i.test(href)) return m;
     const css = find(href);
-    return css != null ? '<style>\n' + css + '\n</style>' : m;
+    return css != null ? '<style>\n' + css.replace(/<\/style/gi, '<\\/style') + '\n</style>' : m;
   });
   out = out.replace(/<script\b([^>]*?)\bsrc=["']([^"']+)["']([^>]*)><\/script>/gi, (m, a, src, b) => {
     if (/^(https?:)?\/\//i.test(src) || /^data:/i.test(src)) return m;
     const js = find(src);
-    return js != null ? '<script' + a + b + '>\n' + js + '\n</script>' : m;
+    return js != null ? '<script' + a + b + '>\n' + js.replace(/<\/script/gi, '<\\/script') + '\n</script>' : m;
   });
   return out;
 }
@@ -5545,9 +5708,11 @@ function resetTransientModes() {
 function setCap(kind, on) {
   if (kind === 'image') {
     state.imageMode = on;
+    if (on) state.gifMode = false;
     input.placeholder = on ? '描述你想生成的画面…（鼠标移到「画图」标签上可调参数）' : DEFAULT_PH;
   } else if (kind === 'gif') {
     state.gifMode = on;
+    if (on) state.imageMode = false;
     input.placeholder = on ? '描述动作（挂着图就是让这张图动起来）…' : DEFAULT_PH;
   } else if (kind === 'work') {
     state.workMode = on;
@@ -6338,6 +6503,7 @@ $('#titleBtn').addEventListener('dblclick', async () => {
 });
 
 $('#newChat').addEventListener('click', async () => {
+  if (state.streaming) return;
   if (!isActiveModel(LS.model) && !isGeminiModel(LS.model)) {
     const act = visibleModels().filter(isActiveModel);
     const terra = act.find((m) => /terra/i.test(m));
@@ -6771,7 +6937,10 @@ document.addEventListener('click', (e) => {
 });
 window.addEventListener('message', (e) => {
   const d = e.data;
-  if (d && d.dshPreview === 'blocked') flashHint('预览里的链接不会跳转：' + String(d.href).slice(0, 40));
+  if (!d || d.dshPreview !== 'blocked') return;
+  const frames = document.querySelectorAll('.design-frame');
+  if (![...frames].some((f) => f.contentWindow === e.source)) return;
+  flashHint('预览里的链接不会跳转：' + String(d.href).slice(0, 40));
 });
 // ✦ 让 AI 改：Claude 头部没有这个按钮，能力改为点标题聚焦输入框
 $('#cbDownload').addEventListener('click', () => $('#artExport').click());
@@ -6835,6 +7004,7 @@ $('#topStar').addEventListener('click', async () => {
 /* 项目详情页交互 */
 $('#pdComposer').addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (state.streaming) return;
   const text = $('#pdInput').value.trim();
   if (!text) return;
   const cv = await createConv({ projectId: state.projectId });
@@ -6844,7 +7014,7 @@ $('#pdComposer').addEventListener('submit', async (e) => {
   state.view = 'chat';
   renderAll();
   input.value = text;
-  send();
+  $('#composer').requestSubmit();
 });
 $('#pdInput').addEventListener('input', (e) => {
   const t = e.target;
@@ -6871,6 +7041,7 @@ function openProject(id) {
 
 /* 项目详情：+ 附件、标题改名、时间用相对量 */
 $('#pdPlus').addEventListener('click', () => {
+  if (state.streaming) return;
   const inp = document.createElement('input');
   inp.type = 'file';
   inp.accept = 'image/*';
@@ -6918,7 +7089,7 @@ function renderProjectDetail() {
         : ago < 86400e3 ? Math.round(ago / 3600e3) + ' 小时前'
         : ago < 7 * 86400e3 ? Math.round(ago / 86400e3) + ' 天前' : when(cv.updatedAt);
       row.append(el('span', 'pd-when', label));
-      row.addEventListener('click', () => { state.currentId = cv.id; state.view = 'chat'; applyConvSettings(cv); renderAll(); });
+      row.addEventListener('click', () => { if (state.streaming) return; state.currentId = cv.id; state.view = 'chat'; applyConvSettings(cv); renderAll(); });
       list.append(row);
     }
   };
@@ -7544,8 +7715,8 @@ const previewGuardScript = '<script>(function(){' +
 
 function withPreviewGuard(html) {
   const h = String(html || '');
-  if (/<head[^>]*>/i.test(h)) return h.replace(/<head[^>]*>/i, (m) => m + previewGuardScript);
-  if (/<html[^>]*>/i.test(h)) return h.replace(/<html[^>]*>/i, (m) => m + previewGuardScript);
+  if (/<head(?:\s[^>]*)?>/i.test(h)) return h.replace(/<head(?:\s[^>]*)?>/i, (m) => m + previewGuardScript);
+  if (/<html(?:\s[^>]*)?>/i.test(h)) return h.replace(/<html(?:\s[^>]*)?>/i, (m) => m + previewGuardScript);
   return previewGuardScript + h;
 }
 
@@ -7642,25 +7813,48 @@ function newPluginNonce() {
   try { return crypto.randomUUID(); } catch (e) { return 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2); }
 }
 function openPluginViewer(it) {
+  let parsedUrl = null;
+  try {
+    const u = new URL(String((it && it.url) || ''), location.href);
+    if (/^https?:$/.test(u.protocol)) parsedUrl = u;
+  } catch {}
+  if (!parsedUrl) { flashHint('插件地址无效'); return; }
   $('#plugName').textContent = it.name || it.slug;
-  $('#plugOpen').href = it.url;
+  $('#plugOpen').href = parsedUrl.href;
   $('#plugView').hidden = false;
-  try { pluginOrigin = new URL(it.url, location.href).origin; } catch (e) { pluginOrigin = null; }
+  pluginOrigin = parsedUrl.origin;
   const frame = document.getElementById('plugFrame');
-  pluginSession = { nonce: newPluginNonce(), ready: false, url: it.url };
-  if (frame) { frame.dataset.hostNonce = pluginSession.nonce; frame.src = it.url; }
+  const declaredTools = Array.isArray(it.allowedTools) ? it.allowedTools : (Array.isArray(it.tools) ? it.tools : null);
+  pluginSession = {
+    nonce: newPluginNonce(),
+    ready: false,
+    handshakeSent: false,
+    url: parsedUrl.href,
+    origin: parsedUrl.origin,
+    name: it.name || it.slug || '插件',
+    allowedTools: declaredTools ? new Set(declaredTools.map(String)) : null,
+    approvedTools: new Set(),
+  };
+  if (frame) {
+    delete frame.dataset.hostNonce;
+    frame.src = parsedUrl.href;
+  }
 }
 const plugFrameEl = document.getElementById('plugFrame');
 if (plugFrameEl) {
   plugFrameEl.addEventListener('load', () => {
     if (!pluginSession) return;
+    if (pluginSession.handshakeSent) {
+      pluginSession = null;
+      return;
+    }
+    pluginSession.handshakeSent = true;
     pluginSession.ready = false;
     try {
       plugFrameEl.contentWindow.postMessage({ type: 'dsh:host_hello', nonce: pluginSession.nonce, apiVersion: 1 }, '*');
-    } catch (e) {}
+    } catch {}
   });
 }
-/* 插件页 ↔ 宿主：一次性 nonce 握手 + frame 绑定，转发到登记工具 */
 window.addEventListener('message', async (e) => {
   const frame = document.getElementById('plugFrame');
   if (!frame || e.source !== frame.contentWindow) return;
@@ -7668,7 +7862,7 @@ window.addEventListener('message', async (e) => {
   const sess = pluginSession;
   if (d.type === 'dsh:plugin_ready' && sess && d.nonce === sess.nonce) {
     sess.ready = true;
-    try { frame.contentWindow.postMessage({ type: 'dsh:host_ready', nonce: sess.nonce, apiVersion: 1 }, '*'); } catch (e2) {}
+    try { frame.contentWindow.postMessage({ type: 'dsh:host_ready', nonce: sess.nonce, apiVersion: 1 }, '*'); } catch {}
     return;
   }
   if (d.type !== 'dsh:call' || !d.id || !d.name) return;
@@ -7676,9 +7870,21 @@ window.addEventListener('message', async (e) => {
   const legacy = !v2 && !(sess && sess.ready) && !!(pluginOrigin && e.origin === pluginOrigin);
   if (!v2 && !legacy) return;
   const targetOrigin = v2 ? '*' : (pluginOrigin || '*');
-  const reply = (payload) => { try { frame.contentWindow.postMessage({ type: 'dsh:result', id: d.id, nonce: sess && sess.nonce, ...payload }, targetOrigin); } catch (e2) {} };
+  const reply = (payload) => { try { frame.contentWindow.postMessage({ type: 'dsh:result', id: d.id, nonce: sess && sess.nonce, ...payload }, targetOrigin); } catch {} };
   const tool = (state.tools || []).find((t) => t.name === d.name);
   if (!tool) { reply({ ok: false, error: '没有这个工具：' + d.name }); return; }
+  if (sess && sess.allowedTools && !sess.allowedTools.has(tool.name)) {
+    reply({ ok: false, error: '该插件未被授权调用工具：' + d.name });
+    return;
+  }
+  const approved = sess && sess.approvedTools && sess.approvedTools.has(tool.name);
+  if (!approved) {
+    const priv = tool.requiresAuth || tool.visibility === 'private';
+    const warn = priv ? '\n注意：此工具需要认证或为私人工具。' : '';
+    const ok = confirm('插件「' + ((sess && sess.name) || '第三方插件') + '」请求调用工具「' + tool.name + '」。' + warn + '\n是否在本会话中允许？');
+    if (!ok) { reply({ ok: false, error: '用户拒绝调用工具：' + d.name }); return; }
+    if (sess && sess.approvedTools) sess.approvedTools.add(tool.name);
+  }
   try {
     const r = await api('/tools/' + encodeURIComponent(tool.id) + '/run', { method: 'POST', timeout: 60000, body: { args: d.args || {} } });
     const j = await r.json().catch(() => ({}));
@@ -8046,7 +8252,7 @@ document.getElementById('mkTabs').addEventListener('click', (e) => {
   marketTab = b.dataset.tab;
   renderSkillsPage();
 });
-$('#plugClose').addEventListener('click', () => { $('#plugView').hidden = true; $('#plugFrame').src = 'about:blank'; });
+$('#plugClose').addEventListener('click', () => { pluginSession = null; pluginOrigin = null; $('#plugView').hidden = true; $('#plugFrame').src = 'about:blank'; });
 $('#navPrefs').addEventListener('click', () => { openInstructions(); });
 $('#listClose').addEventListener('click', () => { $('#dlgList').hidden = true; });
 document.addEventListener('keydown', (e) => {
@@ -8089,6 +8295,7 @@ $('#newMore').addEventListener('click', (e) => {
 
 $('#newPrivate2').addEventListener('click', async () => {
   closePops();
+  if (state.streaming) return;
   state.currentId = null;
   state.pendingPrivate = true;
   renderAll();
@@ -8100,7 +8307,7 @@ $('#newProject2').addEventListener('click', () => {
   closePops();
   openProjectDialog(null);
 });
-$('#newPrivateBtn').addEventListener('click', async () => { closePops(); state.currentId = null; state.pendingPrivate = true; renderAll(); input.focus(); });
+$('#newPrivateBtn').addEventListener('click', async () => { closePops(); if (state.streaming) return; state.currentId = null; state.pendingPrivate = true; renderAll(); input.focus(); });
 $('#moveProjectBtn').addEventListener('click', () => {
   const cv = current();
   closePops();
@@ -8368,29 +8575,37 @@ function layoutHomeComposer() {
   if (isEmpty && !inEmpty) {
     emptyBox.append(composerBlockEl);
     const art = $('#recentArt');
-    if (art) emptyBox.append(art);   // 产物放在输入框下方（Claude 的位置）
+    if (art) emptyBox.append(art);
     emptyBox.classList.add('with-composer');
   } else if (!isEmpty && inEmpty) {
-    mainBox.insertBefore(composerBlockEl, document.querySelector('.meter'));
+    const meter = mainBox.querySelector(':scope > .meter');
+    if (meter) mainBox.insertBefore(composerBlockEl, meter);
+    else mainBox.append(composerBlockEl);
     emptyBox.classList.remove('with-composer');
   }
 }
 
-/* 会话同步：抽成幂等的 start/stop，登录后立即启动，退出停止 */
 let syncTimer = null;
 async function ensureFreshConv(cv) {
   if (!cv || !cv.__stale) return cv;
+  if (cv.__conflict || isConvDirty(cv.id)) return cv;
+  const myEpoch = sessionEpoch;
   try {
     const r = await api('/convs/' + encodeURIComponent(cv.id));
+    if (myEpoch !== sessionEpoch) return null;
     if (r.ok) {
       const j = await r.json();
+      if (myEpoch !== sessionEpoch) return null;
       if (j.conversation) {
+        if (isConvDirty(cv.id)) return cv;
+        j.conversation.__savedMsgCount = Array.isArray(j.conversation.messages) ? j.conversation.messages.length : 0;
         const idx = state.convs.findIndex((c) => c.id === cv.id);
         if (idx >= 0) state.convs[idx] = j.conversation;
         return j.conversation;
       }
     }
-  } catch (e) {}
+  } catch {}
+  if (myEpoch !== sessionEpoch) return null;
   delete cv.__stale;
   return cv;
 }
@@ -8401,12 +8616,14 @@ let syncFails = 0;
 let syncRetryAt = 0;
 async function loadConvsMeta() {
   if (Date.now() < syncRetryAt) return false;
+  const myEpoch = sessionEpoch;
   let r;
-  try { r = await api('/convs?meta=1'); } catch (e) { syncFails += 1; syncOffline = true; syncRetryAt = Date.now() + Math.min(8000, 1500 * syncFails); return false; }
+  try { r = await api('/convs?meta=1'); } catch { syncFails += 1; syncOffline = true; syncRetryAt = Date.now() + Math.min(8000, 1500 * syncFails); return false; }
+  if (myEpoch !== sessionEpoch) return false;
   if (!r.ok) { syncFails += 1; syncOffline = true; syncRetryAt = Date.now() + Math.min(8000, 1500 * syncFails); return false; }
   if (syncOffline) { syncOffline = false; syncFails = 0; setTimeout(() => { forceSyncNow().catch(() => {}); }, 50); }
   const j = await r.json().catch(() => null);
-  if (!j) return false;
+  if (!j || myEpoch !== sessionEpoch) return false;
   const list = Array.isArray(j.conversations) ? j.conversations : [];
   const before = new Map(state.convs.map((c) => [c.id, c]));
   const curId = state.currentId;
@@ -8414,6 +8631,7 @@ async function loadConvsMeta() {
   const next = list.map((s) => {
     const old = before.get(s.id);
     if (!old) { changed = true; return { ...s, messages: [], files: s.files || [] }; }
+    if (old.__conflict || isConvDirty(s.id)) return old;
     const revChanged = Number(s.rev || 0) !== Number(old.rev || 0);
     const merged = { ...old, ...s, messages: old.messages || [], files: old.files || s.files || [] };
     if (revChanged) { merged.__stale = true; changed = true; }
@@ -8422,8 +8640,9 @@ async function loadConvsMeta() {
   if (next.length !== state.convs.length) changed = true;
   state.convs = next;
   const cur = next.find((c) => c.id === curId);
-  if (cur && cur.__stale) {
+  if (cur && cur.__stale && !cur.__conflict && !isConvDirty(cur.id)) {
     const fresh = await ensureFreshConv(cur);
+    if (myEpoch !== sessionEpoch) return false;
     if (fresh) { delete fresh.__stale; changed = true; }
   }
   return changed;
@@ -8447,7 +8666,7 @@ async function flushPendingSaves() {
   }
 }
 async function forceSyncNow() {
-  if (!LS.token) return;
+  if (!LS.token || state.streaming) return;
   syncRetryAt = 0;
   try { await loadConvs(); } catch (e) {}
   try { await loadConvsMeta(); } catch (e) {}
@@ -8517,6 +8736,7 @@ async function boot() {
   if (!me || !me.ok) { LS.token = ''; showLogin(''); return; }
   const who = await me.json();
   LS.name = who.name; LS.role = who.role;
+  state.hasPassword = !!who.hasPassword;
   renderGreeting();
   renderIdentity(); renderModels();
   await bootData();
@@ -8741,7 +8961,6 @@ const SLASH_ITEMS = [
   { group: 'skill', label: '深度研究', en: 'deep-research', icon: 'skill', insert: '用联网搜索做一次深度研究，输出带来源的报告。', detail: '多轮检索、交叉核对，最后给出带来源的结论。' },
   { group: 'skill', label: '游戏', en: 'game', icon: 'skill', run: 'game', detail: '新建一个 HTML5 游戏产物（单文件，可直接预览）。' },
   { group: 'skill', label: '画图', en: 'image', icon: 'skill', click: '#plusPop [data-mode="image"]', detail: '开启 / 关闭画图模式，让模型直接出图。' },
-  { group: 'skill', label: '联网搜索', en: 'web-search', icon: 'skill', click: '#plusPop [data-mode="search"]', detail: '开启 / 关闭联网搜索。' },
   { group: 'skill', label: '编程模式', en: 'code', icon: 'skill', click: '#plusPop [data-mode="code"]', detail: '开启后模型用 write_file 写代码文件到右侧。' },
   { group: 'skill', label: '切换模型', en: 'model', icon: 'skill', click: '#cmModel', detail: '选择模型和思考强度。' },
   { group: 'skill', label: '设置', en: 'settings', icon: 'skill', click: '#setOpenBtn', detail: '打开设置面板。' },
@@ -8817,11 +9036,12 @@ function renderSlash(q) {
       if (s.group === 'skill') slashEl.append(el('div', 'slash-label', '技能'));
       lastGroup = s.group;
     }
+    const icon = Object.hasOwn(SLASH_ICON, s.icon) ? s.icon : 'skill';
     const row = el('button', 'slash-item' + (i === slashIdx ? ' on' : ''));
     row.type = 'button';
-    row.innerHTML = '<span class="sc-ico sc-' + s.icon + '">' + (SLASH_ICON[s.icon] || SLASH_ICON.skill) + '</span>'
-      + '<span class="sc-cmd">' + esc(s.label) + '</span>'
-      + '<span class="sc-en">' + esc(s.en) + '</span>';
+    const ico = el('span', 'sc-ico sc-' + icon);
+    ico.innerHTML = SLASH_ICON[icon];
+    row.append(ico, el('span', 'sc-cmd', s.label || ''), el('span', 'sc-en', s.en || ''));
     row.addEventListener('mouseenter', () => { slashIdx = i; showSlashTip(row, s); });
     row.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); chooseSlash(i); });
     slashEl.append(row);

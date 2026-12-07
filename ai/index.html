@@ -6,12 +6,16 @@
 <meta name="color-scheme" content="dark">
 <title>毛豆 · 大肥鱼的小站</title>
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="style.css?v=20261202-gemini4-only">
+<link rel="stylesheet" href="style.css?v=20261208">
 <link rel="stylesheet" href="doc-editor.css?v=20261123notion2">
 <link rel="stylesheet" href="doc-layout.css?v=20261123notion2">
 <link rel="stylesheet" href="space-doc.css?v=20261123notion2">
   <link rel="stylesheet" href="vendor/katex/katex.min.css">
   <script defer src="vendor/katex/katex.min.js"></script>
+<meta name="interface-font-project" content="maodou">
+<meta name="interface-font-original" content="毛豆原字体（Inter / Newsreader）">
+<link rel="stylesheet" href="interface-font.css?v=20261208">
+<script defer src="interface-font.js?v=20261208"></script>
 </head>
 <body>
 <div id="app">
@@ -251,7 +255,7 @@
         <div class="seg seg-mode" id="drawModeSeg"></div>
         <div id="drawPopBody"></div>
         <button type="button" class="draw-more" id="barMore">更多参数（写词 / 生图 / 审核 / GIF）…</button>
-      </div> </div>
+      </div>
       <div class="suggests" id="suggests" hidden></div>
       <form class="composer" id="composer">
         <div class="plus-wrap">
@@ -840,7 +844,7 @@
 
 <!-- 图片放大预览 -->
 <div class="lightbox" id="lightbox" hidden>
-  <img id="lightboxImg" alt="预览">
+  <img id="lightboxImg" alt="预览" referrerpolicy="no-referrer">
   <div class="lb-actions">
     <button class="primary" id="lbDownload">下载</button>
     <button class="ghost" id="lbCopy">复制</button>
@@ -848,6 +852,6 @@
   </div>
 </div>
 
-<script src="app.js?v=20261202-gemini4-only" type="module"></script>
+<script src="app.js?v=20261208" type="module"></script>
 </body>
 </html>

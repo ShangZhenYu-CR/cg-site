@@ -166,7 +166,8 @@ export function mountBlockLayout({root,sections,entities,readOnly,onCommit,onIns
   }
   function nativeBlocks() {
     const sel=window.getSelection();if(!sel.rangeCount || sel.isCollapsed)return [];
-    const a=blockFor(sel.anchorNode?.parentElement),b=blockFor(sel.focusNode?.parentElement);
+    const elem=n=>n?.nodeType===Node.ELEMENT_NODE?n:n?.parentElement;
+    const a=blockFor(elem(sel.anchorNode)),b=blockFor(elem(sel.focusNode));
     if(!a || !b || a===b)return [];
     const start=entities.indexOf(a),end=entities.indexOf(b);
     return entities.slice(Math.min(start,end),Math.max(start,end)+1);
@@ -287,7 +288,7 @@ export function mountBlockLayout({root,sections,entities,readOnly,onCommit,onIns
         if(e.ctrlKey||e.metaKey||e.altKey){
           step(items,down);hosts.get(items[0])?.querySelector('.md-block-handle')?.focus({preventScroll:true});
         }else{
-          const now=e.target._items[0],next=entities[entities.indexOf(now)+(down?1:-1)];
+          const now=handle._items[0],next=entities[entities.indexOf(now)+(down?1:-1)];
           if(next){choose(e,[next]);hosts.get(next)?.querySelector('.md-block-handle')?.focus();}
         }
       }

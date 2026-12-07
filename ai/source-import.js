@@ -1,4 +1,14 @@
-// The browser exposes the bytes of a dropped file, but not the webpage it came from.
+function parseHttpUrl(value) {
+  const s = String(value || '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    return /^https?:$/.test(u.protocol) ? u.href : '';
+  } catch {
+    return '';
+  }
+}
+
 export async function pickSourceFiles({source, target, files = [], ask, el, upload, forget}) {
   const items = [];
   let busy = false, list, status, submit;
@@ -32,7 +42,9 @@ export async function pickSourceFiles({source, target, files = [], ask, el, uplo
   }
   await ask({title:'从作品页带回原图', sub:'打开作品页，保存选中的原图，再把文件拖到这里。将存入「'+target+'」，每张卡都会保留作品页。', ok:'稍后继续', cancel:false, extra(close) {
     const panel = el('div','source-import');
-    const page = el('a',null,'打开作品页 ↗'); page.href=source; page.target='_blank'; page.rel='noopener noreferrer'; page.title=source;
+    const safeSource = parseHttpUrl(source);
+    const page = safeSource ? el('a',null,'打开作品页 ↗') : el('span',null,'作品页链接无效');
+    if (safeSource) { page.href=safeSource; page.target='_blank'; page.rel='noopener noreferrer'; page.title=safeSource; }
     const uri=el('small',null,source);
     const input=document.createElement('input');
     input.type='file'; input.multiple=true; input.accept='image/png,image/jpeg,image/webp,image/gif'; input.hidden=true;
@@ -48,21 +60,21 @@ export async function pickSourceFiles({source, target, files = [], ask, el, uplo
     submit=el('button','primary','存入画布'); submit.type='button'; submit.disabled=true;
     submit.onclick=async()=>{
       if(busy) return;
-      const invalid=items.find(i=>i.link.value.trim() && (!URL.canParse(i.link.value.trim()) || !/^https?:$/.test(new URL(i.link.value.trim()).protocol)));
+      const invalid=items.find(i=>i.link.value.trim() && !parseHttpUrl(i.link.value.trim()));
       if(invalid){status.textContent='原图网址需要以 http:// 或 https:// 开头。';invalid.link.focus();return;}
       busy=true; submit.disabled=true; zone.disabled=true;
-      const form=panel.closest('form');
-      const later=form.querySelector('[type=submit]'); later.disabled=true;
+      const later=panel.closest('form')?.querySelector('[type=submit]');
+      if(later)later.disabled=true;
       try {
         while(items.length){
           const item=items[0]; status.textContent='正在保存 '+item.file.name;
           await item.img.decode();
-          await upload(item.file,{source,originalUrl:item.link.value.trim(),width:item.img.naturalWidth,height:item.img.naturalHeight});
+          await upload(item.file,{source:safeSource||'',originalUrl:item.link.value.trim(),width:item.img.naturalWidth,height:item.img.naturalHeight});
           URL.revokeObjectURL(item.preview); item.row.remove();items.shift();
         }
         busy=false;forget();close(true);
       } catch(error){status.textContent=error.message;}
-      finally{busy=false;submit.disabled=!items.length;zone.disabled=false;later.disabled=false;}
+      finally{busy=false;submit.disabled=!items.length;zone.disabled=false;if(later)later.disabled=false;}
     };
     actions.append(stop,submit);panel.append(page,uri,input,zone,list,status,actions);append(files);return panel;
   },dismissible:()=>!busy});

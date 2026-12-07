@@ -19,6 +19,7 @@
   /* 深色 */
   --bg:#151515; --panel:#1A1915; --panel2:#1E1E1E; --line:#2E2C29;
   --text:#f0efec; --dim:#b4b2ad; --faint:#8a8886;
+  --muted:var(--faint); --fg:var(--text); --hover:var(--panel2);
   --brand:#d97757; --accent:#86b6ef; --accent-ink:#0b1a2b;
   --danger:#ffa18f; --ok:#8fd0a0; --warn:#e6c07b;
   --code-bg:#111111; --sel:#243a52; --overlay:rgba(12,12,12,.72);
@@ -769,7 +770,7 @@ button,.nav-row,.kid,.proj,.chips button{transition:background var(--dur-fast) v
 .msg .av{display:none}
 .msg.user{justify-content:flex-end}
 .msg.user .bd{
-  background:hsl(none 0% 4.3% / 0.05);border:0;border-radius:12px;
+  background:color-mix(in srgb, var(--text) 6%, transparent);border:0;border-radius:12px;
   padding:12px 16px;max-width:82%;font-size:15px;line-height:1.4;
 }
 .msg.user .name{font-size:11px;font-weight:400;color:var(--faint);margin:0 0 4px;text-align:left}
@@ -899,6 +900,7 @@ button,.nav-row,.kid,.proj,.chips button{transition:background var(--dur-fast) v
 .canvas-card .cc-port.t{left:50%;top:0}.canvas-card .cc-port.r{left:100%;top:50%}.canvas-card .cc-port.b{left:50%;top:100%}.canvas-card .cc-port.l{left:0;top:50%}
 .canvas-card.sel.solo .cc-resize,.canvas-card.sel.solo .cc-port{display:block}
 .canvas-card:not(.sel):hover .cc-port{display:block;opacity:.55}
+.canvas-board.ro .cc-resize,.canvas-board.ro .cc-port{display:none!important}
 .canvas-card[class*=" c-"]{border-color:transparent;border-radius:4px;box-shadow:0 1px 1px rgba(0,0,0,.06),0 6px 14px -6px rgba(0,0,0,.22)}
 .canvas-card[class*=" c-"] textarea{border-radius:4px}
 .canvas-card[class*=" c-"].sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 6px 14px -6px rgba(0,0,0,.22)}
@@ -913,10 +915,14 @@ button,.nav-row,.kid,.proj,.chips button{transition:background var(--dur-fast) v
 .canvas-board.focus-mode .canvas-card:not(.sel):not(.rel-up):not(.rel-down){opacity:.38}
 .canvas-board.focus-mode .cv-edges .edge:not(.rel):not(.on){opacity:.18}
 .canvas-card.rel-up,.canvas-card.rel-down{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 55%,transparent),0 4px 14px rgba(0,0,0,.10)}
-.canvas-card.rel-up::before,.canvas-card.rel-down::before{position:absolute;left:-1px;top:-22px;padding:1px 7px;border-radius:5px;font-size:11px;line-height:18px;color:#fff;background:var(--accent);pointer-events:none;z-index:2}
-.canvas-card.rel-up::before{content:"上游"}
-.canvas-card.rel-down::before{content:"下游"}
-.canvas-card.rel-up.rel-down::before{content:"上游 · 下游"}
+.canvas-card:not([data-shape="diamond"]).rel-up::before,.canvas-card:not([data-shape="diamond"]).rel-down::before{position:absolute;left:-1px;top:-22px;padding:1px 7px;border-radius:5px;font-size:11px;line-height:18px;color:#fff;background:var(--accent);pointer-events:none;z-index:2}
+.canvas-card:not([data-shape="diamond"]).rel-up::before{content:"上游"}
+.canvas-card:not([data-shape="diamond"]).rel-down::before{content:"下游"}
+.canvas-card:not([data-shape="diamond"]).rel-up.rel-down::before{content:"上游 · 下游"}
+.canvas-card[data-shape="diamond"].rel-up:not(.cv-locked)::after,.canvas-card[data-shape="diamond"].rel-down:not(.cv-locked)::after{position:absolute;left:-1px;top:-22px;padding:1px 7px;border-radius:5px;font-size:11px;line-height:18px;color:#fff;background:var(--accent);pointer-events:none;z-index:2}
+.canvas-card[data-shape="diamond"].rel-up:not(.cv-locked)::after{content:"上游"}
+.canvas-card[data-shape="diamond"].rel-down:not(.cv-locked)::after{content:"下游"}
+.canvas-card[data-shape="diamond"].rel-up.rel-down:not(.cv-locked)::after{content:"上游 · 下游"}
 .cv-edges .edge.rel .ed{stroke:var(--accent);stroke-width:2.25;stroke-dasharray:8 6;animation:cvFlow .9s linear infinite}
 @keyframes cvFlow{to{stroke-dashoffset:-14}}
 @media (prefers-reduced-motion:reduce){.cv-edges .edge.rel .ed{animation:none}}
@@ -1263,7 +1269,7 @@ button,.nav-row,.kid,.proj,.chips button{transition:background var(--dur-fast) v
 .cv-section-handle{pointer-events:auto;position:absolute;top:0;left:6px;max-width:calc(100% - 12px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;height:24px;padding:1px 8px;border:0;background:var(--panel);color:var(--dim);font-size:13px;cursor:grab}
 .cv-section-handle:active{cursor:grabbing}
 .canvas-card.cv-locked .cc-resize{display:none}
-.canvas-card.cv-locked::before{content:'锁定';position:absolute;right:4px;top:4px;z-index:3;padding:1px 5px;border-radius:4px;background:var(--panel);color:var(--dim);font-size:10px;pointer-events:none}
+.canvas-card.cv-locked::after{content:'锁定';position:absolute;right:4px;top:4px;z-index:3;padding:1px 5px;border-radius:4px;background:var(--panel);color:var(--dim);font-size:10px;pointer-events:none}
 .cv-template-label{margin-left:auto;color:var(--dim);font-size:11px}
 
 .an-wrap .an-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

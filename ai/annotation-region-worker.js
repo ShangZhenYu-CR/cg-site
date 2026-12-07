@@ -1,6 +1,6 @@
 self.addEventListener('message',async ({data:{data,width,height}})=>{
   try{
-    const r=await fetch(new URL('./annotation-region.wasm?v=20261126a1',import.meta.url));
+    const r=await fetch(new URL('./annotation-region.wasm?v=20261208-fix1',import.meta.url));
     if(!r.ok)throw new Error('区域识别引擎加载失败');
     const {instance}=await WebAssembly.instantiate(await r.arrayBuffer());
     const engine=instance.exports,ptr=engine.region_input(data.length);
