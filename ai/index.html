@@ -3,9 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light dark">
 <title>毛豆 · 大肥鱼的小站</title>
 <meta name="robots" content="noindex">
+<script>
+(()=>{try{const d=document.documentElement,t=localStorage.getItem('ai.theme')||'auto',m=(t==='light'||t==='dark')?t:(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');d.dataset.theme=m;d.style.colorScheme=m;const f=Number(localStorage.getItem('ai.font'))||16;d.style.setProperty('--ui-font',f+'px');d.style.setProperty('--ui-line',Math.round(f*1.4)+'px');const w=Number(localStorage.getItem('ai.sidew'));if(w>0){const mx=Math.min(460,Math.round(innerWidth*0.42));d.style.setProperty('--side-w',Math.max(220,Math.min(w,mx))+'px');}if(localStorage.getItem('ai.side')==='0'&&innerWidth>=900)d.classList.add('noside-boot');}catch{}})();
+</script>
 <link rel="stylesheet" href="style.css?v=202612085">
 <link rel="stylesheet" href="doc-editor.css?v=20261123notion2">
 <link rel="stylesheet" href="doc-layout.css?v=20261123notion2">
@@ -219,7 +222,7 @@
         </div>
         <div class="pp-grid" id="fpGrid"></div>
       </div>
-      <div class="empty" id="empty">
+      <div class="empty with-composer" id="empty">
         <div class="home-hero" id="homeHero">
           <div class="plan-pill" id="planPill" hidden></div>
           <h1 class="greet"><span class="mark"><svg class="mark-svg" width="40" height="40" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"></svg></span><span id="greetText">今天想聊点什么？</span></h1>
@@ -229,6 +232,67 @@
             <button data-p="用通俗的话解释一下注意力机制">解释概念</button>
             <button data-p="写一段 Python 脚本，扫描目录下所有超过 100MB 的文件">写脚本</button>
             <button data-p="画一只在雨里打伞的橘猫，赛博朋克霓虹夜景" data-img="1">生成一张图</button>
+          </div>
+          <div id="composerBlock">
+          <div class="composer-wrap">
+            <div class="attach" id="attach"></div>
+            <div class="up-hint" id="flashHint" hidden></div>
+
+            <div class="caps" id="caps" hidden></div>
+            <div class="pop draw-pop" id="drawPop" hidden>
+              <div class="seg seg-mode" id="drawModeSeg"></div>
+              <div id="drawPopBody"></div>
+              <button type="button" class="draw-more" id="barMore">更多参数（写词 / 生图 / 审核 / GIF）…</button>
+            </div>
+            <div class="suggests" id="suggests" hidden></div>
+            <form class="composer" id="composer">
+              <div class="plus-wrap">
+                <button type="button" class="icon" id="plusBtn" title="更多" aria-label="添加能力" aria-haspopup="menu" aria-expanded="false">＋</button>
+                <div class="pop plus-pop" id="plusPop" hidden>
+                  <div class="opt-sect">画图</div>
+                  <button type="button" class="opt" data-mode="image"><span class="oi">🖼️</span>生成图片</button>
+                  <button type="button" class="opt" data-mode="gif"><span class="oi">🎞️</span>生成动图</button>
+                  <button type="button" class="opt" data-mode="drawcfg"><span class="oi">⚙️</span>画图设置</button>
+                  <div class="opt-sect">写代码</div>
+                  <button type="button" class="opt" data-mode="code"><span class="oi">🧑‍💻</span>编程模式</button>
+                  <button type="button" class="opt" data-mode="work"><span class="oi">🛠️</span>工作模式（缺工具时自己造）</button>
+                  <button type="button" class="opt" data-mode="upload"><span class="oi">📎</span>上传图片（单张 ≤ 50MB）</button>
+                  <div class="opt-sect">其他</div>
+                  <button type="button" class="opt" data-mode="fidelity"><span class="oi">🔍</span>保真（纹理不压糊）</button>
+                  <button type="button" class="opt" data-mode="raw"><span class="oi">📷</span>原图（不压缩）</button>
+                </div>
+              </div>
+              <textarea id="input" rows="1" placeholder="今天我能为您做些什么？"></textarea>
+              <button type="button" class="icon cm-mic" id="micBtn" title="语音输入（待接入）" aria-label="语音输入"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+              <button type="button" class="icon cm-voice" id="voiceBtn" title="语音模式（待接入）" aria-label="语音模式"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg></button>
+              <button type="submit" class="send" id="sendBtn" title="发送" aria-label="发送消息">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V5"/><path d="m5 12 7-7 7 7"/></svg>
+              </button>
+            </form>
+            <div class="composer-meta">
+              <div class="left">
+                <span id="metaProject">未归档</span>
+                <button type="button" class="doc-btn" id="docBtn" title="把这次回复写进右侧文档">写成文档</button>
+                <button type="button" class="doc-btn slash-btn" id="slashBtn" title="输入 / 调用技能">/ 技能</button>
+                <button type="button" class="doc-btn" id="runChip" title="任务" hidden>任务</button>
+              </div>
+              <div class="right"><button type="button" class="cm-model" id="cmModel" title="切换模型 / 思考强度"></button></div>
+            </div>
+          </div>
+            <div class="meter">
+              <span class="ring" id="ring" title="上下文占用">
+                <svg width="20" height="20" viewBox="0 0 20 20">
+                  <circle cx="10" cy="10" r="7.5" fill="none" stroke="var(--line)" stroke-width="2.5"/>
+                  <circle id="ringArc" cx="10" cy="10" r="7.5" fill="none" stroke="var(--ok)" stroke-width="2.5"
+                    stroke-dasharray="47.12" stroke-dashoffset="47.12" stroke-linecap="round" transform="rotate(-90 10 10)"/>
+                </svg>
+              </span>
+              <span class="num" id="ctxNum">0 / 400,000</span>
+              <span class="arch" id="ctxArch" hidden></span>
+              <span class="spacer"></span>
+              <button type="button" class="handoff-btn" id="btnAbout" title="这个网站能做什么">功能简介</button>
+              <button type="button" class="handoff-btn" id="handoffBtn" title="把上文压成交接文档，之后只带文档继续">交接文档</button>
+            </div>
           </div>
         </div>
         <div class="recent-art" id="recentArt" hidden>
@@ -244,68 +308,6 @@
         <button type="button" id="findPrev" title="上一个">↑</button>
         <button type="button" id="findNext" title="下一个">↓</button>
         <button type="button" id="findClose" title="关闭">✕</button>
-      </div>
-    </div>
-
-    <div id="composerBlock">
-    <div class="composer-wrap">
-      <div class="attach" id="attach"></div>
-      <div class="up-hint" id="flashHint" hidden></div>
-
-      <div class="caps" id="caps" hidden></div>
-      <div class="pop draw-pop" id="drawPop" hidden>
-        <div class="seg seg-mode" id="drawModeSeg"></div>
-        <div id="drawPopBody"></div>
-        <button type="button" class="draw-more" id="barMore">更多参数（写词 / 生图 / 审核 / GIF）…</button>
-      </div>
-      <div class="suggests" id="suggests" hidden></div>
-      <form class="composer" id="composer">
-        <div class="plus-wrap">
-          <button type="button" class="icon" id="plusBtn" title="更多" aria-label="添加能力" aria-haspopup="menu" aria-expanded="false">＋</button>
-          <div class="pop plus-pop" id="plusPop" hidden>
-            <div class="opt-sect">画图</div>
-            <button type="button" class="opt" data-mode="image"><span class="oi">🖼️</span>生成图片</button>
-            <button type="button" class="opt" data-mode="gif"><span class="oi">🎞️</span>生成动图</button>
-            <button type="button" class="opt" data-mode="drawcfg"><span class="oi">⚙️</span>画图设置</button>
-            <div class="opt-sect">写代码</div>
-            <button type="button" class="opt" data-mode="code"><span class="oi">🧑‍💻</span>编程模式</button>
-            <button type="button" class="opt" data-mode="work"><span class="oi">🛠️</span>工作模式（缺工具时自己造）</button>
-            <button type="button" class="opt" data-mode="upload"><span class="oi">📎</span>上传图片（单张 ≤ 50MB）</button>
-            <div class="opt-sect">其他</div>
-            <button type="button" class="opt" data-mode="fidelity"><span class="oi">🔍</span>保真（纹理不压糊）</button>
-            <button type="button" class="opt" data-mode="raw"><span class="oi">📷</span>原图（不压缩）</button>
-          </div>
-        </div>
-        <textarea id="input" rows="1" placeholder="今天我能为您做些什么？"></textarea>
-        <button type="button" class="icon cm-mic" id="micBtn" title="语音输入（待接入）" aria-label="语音输入"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-        <button type="button" class="icon cm-voice" id="voiceBtn" title="语音模式（待接入）" aria-label="语音模式"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg></button>
-        <button type="submit" class="send" id="sendBtn" title="发送" aria-label="发送消息">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V5"/><path d="m5 12 7-7 7 7"/></svg>
-        </button>
-      </form>
-      <div class="composer-meta">
-        <div class="left">
-          <span id="metaProject">未归档</span>
-          <button type="button" class="doc-btn" id="docBtn" title="把这次回复写进右侧文档">写成文档</button>
-          <button type="button" class="doc-btn slash-btn" id="slashBtn" title="输入 / 调用技能">/ 技能</button>
-          <button type="button" class="doc-btn" id="runChip" title="任务" hidden>任务</button>
-        </div>
-        <div class="right"><button type="button" class="cm-model" id="cmModel" title="切换模型 / 思考强度"></button></div>
-      </div>
-    </div>
-      <div class="meter">
-        <span class="ring" id="ring" title="上下文占用">
-          <svg width="20" height="20" viewBox="0 0 20 20">
-            <circle cx="10" cy="10" r="7.5" fill="none" stroke="var(--line)" stroke-width="2.5"/>
-            <circle id="ringArc" cx="10" cy="10" r="7.5" fill="none" stroke="var(--ok)" stroke-width="2.5"
-              stroke-dasharray="47.12" stroke-dashoffset="47.12" stroke-linecap="round" transform="rotate(-90 10 10)"/>
-          </svg>
-        </span>
-        <span class="num" id="ctxNum">0 / 400,000</span>
-        <span class="arch" id="ctxArch" hidden></span>
-        <span class="spacer"></span>
-        <button type="button" class="handoff-btn" id="btnAbout" title="这个网站能做什么">功能简介</button>
-        <button type="button" class="handoff-btn" id="handoffBtn" title="把上文压成交接文档，之后只带文档继续">交接文档</button>
       </div>
     </div>
   </main>

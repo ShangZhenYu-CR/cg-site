@@ -131,6 +131,24 @@ const LS = {
   set convCache(list) {
     try { localStorage.setItem(scopedKey('convs.cache'), JSON.stringify(list)); } catch {}
   },
+  get projCache() {
+    try { return JSON.parse(localStorage.getItem(scopedKey('projects.cache')) || 'null'); } catch { return null; }
+  },
+  set projCache(list) {
+    try { localStorage.setItem(scopedKey('projects.cache'), JSON.stringify(list)); } catch {}
+  },
+  get artCache() {
+    try { return JSON.parse(localStorage.getItem(scopedKey('arts.cache')) || 'null'); } catch { return null; }
+  },
+  set artCache(list) {
+    try { localStorage.setItem(scopedKey('arts.cache'), JSON.stringify(list)); } catch {}
+  },
+  get usageCache() {
+    try { return JSON.parse(localStorage.getItem(scopedKey('usage.cache')) || 'null'); } catch { return null; }
+  },
+  set usageCache(v) {
+    try { v ? localStorage.setItem(scopedKey('usage.cache'), JSON.stringify(v)) : localStorage.removeItem(scopedKey('usage.cache')); } catch {}
+  },
   get theme() { return localStorage.getItem('ai.theme') || 'auto'; },
   set theme(v) { localStorage.setItem('ai.theme', v); },
   get font() { return Number(localStorage.getItem('ai.font')) || 16; },
@@ -155,7 +173,7 @@ const LS = {
 const scopeName = () => (LS.name ? encodeURIComponent(String(LS.name)) : 'anon');
 const scopedKey = (k) => 'ai.' + scopeName() + '.' + k;
 const LEGACY_KEYS = ['ai.drafts', 'ai.convs.cache'];
-const ANON_KEYS = ['ai.anon.drafts', 'ai.anon.convs.cache'];
+const ANON_KEYS = ['ai.anon.drafts', 'ai.anon.convs.cache', 'ai.anon.projects.cache', 'ai.anon.arts.cache', 'ai.anon.usage.cache'];
 function clearLegacyKeys() {
   for (const k of LEGACY_KEYS.concat(ANON_KEYS)) { try { localStorage.removeItem(k); } catch {} }
 }
@@ -761,9 +779,12 @@ $('#loginOk').addEventListener('click', async () => {
       }).catch(() => {});
     }
     $('#dlgLogin').hidden = true;
-    renderIdentity(); renderModels();
+    renderGreeting(); renderIdentity(); renderModels();
     await bootData();
-    await spacesApi?.openSharedSection();
+    if (/[#&]space=/.test(location.hash)) {
+      await spacesReady;
+      await spacesApi?.openSharedSection();
+    }
     startSync();
   } catch { $('#loginErr').textContent = '连不上后端'; }
   finally { $('#loginOk').disabled = false; }
@@ -789,7 +810,15 @@ function logout() {
   pluginOrigin = null;
   pluginItems = [];
   pendingSaves.clear();
-  try { localStorage.removeItem(draftKey()); localStorage.removeItem(scopedKey('convs.cache')); } catch {}
+  try {
+    localStorage.removeItem(draftKey());
+    localStorage.removeItem(scopedKey('convs.cache'));
+    localStorage.removeItem(scopedKey('projects.cache'));
+    localStorage.removeItem(scopedKey('arts.cache'));
+    localStorage.removeItem(scopedKey('usage.cache'));
+  } catch {}
+  usageData = null;
+  renderPlanPill();
   LS.token = ''; LS.role = ''; LS.name = '';
   clearLegacyKeys();
   state.convs = []; state.projects = []; state.currentId = null;
@@ -880,6 +909,7 @@ async function refreshUsage() {
     const r = await api('/usage');
     if (!r.ok) return;
     usageData = await r.json();
+    LS.usageCache = { allowance: usageData.allowance || null, today: usageData.today || 0, est: !!usageData.est };
     renderUsageBar();
     renderPlanPill();
     if (!$('#dlgUsage').hidden) renderUsageDialog();
@@ -903,21 +933,37 @@ function renderPlanPill() {
 
 /** 跨会话收集编程模式产物（files），最近优先 */
 function recentArtifacts(limit) {
+  const max = limit || 6;
+  const convs = state.convs || [];
+  if (convs.length && convs.every((c) => c.__cacheOnly)) {
+    const cached = LS.artCache;
+    if (Array.isArray(cached) && cached.length) {
+      return cached.slice(0, max).map((it) => ({
+        ...it,
+        content: String(it.content || ''),
+        head: String(it.content || '').slice(0, 160),
+      }));
+    }
+  }
   const out = [];
-  for (const c of state.convs || []) {
+  for (const c of convs) {
     for (const f of (c.files || [])) {
       out.push({ name: f.name, at: f.updatedAt || 0, convId: c.id, convTitle: c.title || '未命名', content: String(f.content || ''), head: String(f.content || '').slice(0, 160) });
     }
   }
   out.sort((a, b) => b.at - a.at);
-  return out.slice(0, limit || 6);
+  return out.slice(0, max);
 }
 
-function openArtifact(it) {
+async function openArtifact(it) {
   if (state.streaming) return;
   state.currentId = it.convId;
-  const cv = current();
+  let cv = current();
   if (!cv) return;
+  if (cv.__stale || cv.__cacheOnly) {
+    cv = await ensureFreshConv(cv);
+    if (!cv) return;
+  }
   const idx = (cv.files || []).findIndex((f) => f.name === it.name);
   if (idx < 0) { flashHint('这个文件已删除或更名'); return; }
   state.fileIdx = idx;
@@ -1141,11 +1187,16 @@ function skillById(id) {
 }
 
 async function loadProjects() {
+  const epoch = sessionEpoch;
   let r;
   try { r = await api('/projects'); } catch { return; }
+  if (epoch !== sessionEpoch) return;
   if (r.status === 401) { logout(); return; }
   if (!r.ok) return;
-  state.projects = (await r.json()).projects || [];
+  const data = await r.json().catch(() => null);
+  if (!data || epoch !== sessionEpoch) return;
+  state.projects = data.projects || [];
+  LS.projCache = state.projects.map(p => ({ id: p.id, name: p.name, pinned: !!p.pinned }));
 }
 
 function isConvDirty(id) {
@@ -1192,10 +1243,13 @@ async function loadConvs() {
     }
   }
 
-  // 只缓存列表元信息，避免塞满 localStorage
   LS.convCache = state.convs.map(c => ({
     id: c.id, title: c.title, updatedAt: c.updatedAt, rev: c.rev,
     projectId: c.projectId || null, private: !!c.private, owner: c.owner || '',
+  }));
+  LS.artCache = recentArtifacts(6).map(it => ({
+    name: it.name, at: it.at, convId: it.convId, convTitle: it.convTitle,
+    content: String(it.content || '').slice(0, 1200),
   }));
   return true;
 }
@@ -8479,6 +8533,7 @@ function closeNav() {
 function applySide() {
   const narrow = narrowSidebar.matches;
   const open = narrow ? document.body.classList.contains('nav') : LS.side;
+  document.documentElement.classList.remove('noside-boot');
   document.body.classList.toggle('noside', !narrow && !open);
   labelNavRows();
   $('#burger').setAttribute('aria-expanded', String(narrow && open));
@@ -8507,27 +8562,32 @@ document.addEventListener('click', (e) => {
   closeNav();
 });
 
-/* ---------------- 启动 ---------------- */
-async function bootData() {
-  // 先用缓存把侧栏点亮（隧道慢时不至于像“历史没了”）
-  const cached = LS.convCache;
-  if (cached && cached.length && !state.convs.length) {
-    // 缓存只有元信息：打上标记，避免它被当成完整会话保存回去
-    state.convs = cached.map(c => ({ ...c, messages: [], files: [], __cacheOnly: true }));
-    state.currentId = state.convs[0].id;
+function hydrateBootCache() {
+  const cachedUsage = LS.usageCache;
+  if (cachedUsage && !usageData) {
+    usageData = cachedUsage;
+    renderUsageBar();
+    renderPlanPill();
+  }
+  const cachedProjs = LS.projCache;
+  const cachedConvs = LS.convCache;
+  if (Array.isArray(cachedProjs) && Array.isArray(cachedConvs) && !state.convs.length && !state.projects.length) {
+    state.projects = cachedProjs.map(p => ({ ...p }));
+    state.convs = cachedConvs.map(c => ({ ...c, messages: [], files: [], __cacheOnly: true, __stale: true }));
     renderAll();
   }
+}
 
-  await Promise.all([loadProjects(), loadConvs(), loadSkills(), loadTools(), loadRuns()]);
-  if (!state.currentId || !state.convs.some(c => c.id === state.currentId)) {
-    state.currentId = state.convs[0] ? state.convs[0].id : null;
+async function bootData() {
+  await Promise.all([loadProjects(), loadConvs(), loadSkills(), loadTools(), loadRuns(), refreshUsage()]);
+  if (state.currentId && !state.convs.some(c => c.id === state.currentId)) {
+    state.currentId = null;
   }
-  // 用户已经动过手就别覆盖他的选择（异步加载可能比用户操作还慢）
-  if (!state.touched) applyConvSettings(current());
+  if (state.currentId && !state.touched) applyConvSettings(current());
   renderAll();
-  scrollBottom(true);
-  await verify();
-  refreshUsage();
+  const cur = current();
+  if (cur && (cur.messages || []).length) scrollBottom(true);
+  verify();
 }
 
 async function verify() {
@@ -8745,23 +8805,30 @@ async function boot() {
   renderCaps();
   applySide();
   if (!LS.token) { showLogin(''); return; }
+  hydrateBootCache();
   const me = await api('/me').catch(() => null);
-  if (!me || !me.ok) { LS.token = ''; showLogin(''); return; }
+  if (!me || !me.ok) { logout(); return; }
   const who = await me.json();
   LS.name = who.name; LS.role = who.role;
   state.hasPassword = !!who.hasPassword;
   renderGreeting();
   renderIdentity(); renderModels();
   await bootData();
-  await spacesApi?.openSharedSection();
+  if (/[#&]space=/.test(location.hash)) {
+    await spacesReady;
+    await spacesApi?.openSharedSection();
+  }
   if (state.view !== 'spaces') input.focus();
   startSync();
 }
 
-try {
-  const mod = await import('./spaces.js?v=' + encodeURIComponent(APP_BUILD));
-  spacesApi = mod.mountSpaces({ api, el, $, state, renderAll, openListPanel, flashHint, openPluginViewer, base });
-} catch (e) { console.error('spaces module failed', e); }
+const spacesReady = import('./spaces.js?v=' + encodeURIComponent(APP_BUILD))
+  .then((mod) => {
+    spacesApi = mod.mountSpaces({ api, el, $, state, renderAll, openListPanel, flashHint, openPluginViewer, base });
+    if (state.view === 'spaces') spacesApi.render();
+    return spacesApi;
+  })
+  .catch((e) => { console.error('spaces module failed', e); return null; });
 boot();
 initSideResizer();
 // 面板可能在启动时就是打开的（有产物），补一次初始化
