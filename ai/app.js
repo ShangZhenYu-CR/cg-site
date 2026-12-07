@@ -5,7 +5,7 @@
 
 import { mountDocEditor, markdownEntities, documentMarkdown, documentPayloads, renderDocumentContent } from './doc-editor.js?v=20261208-fix1';
 import { exportDocument } from './doc-export.js?v=20261208-fix1';
-const APP_BUILD = '2026-12-08-5 项目文件夹默认收起';
+const APP_BUILD = '2026-12-08-6 启动零闪屏与默认新建页';
 const DEFAULT_BACKEND = 'https://ai.coldrain-aichat.com';
 
 /* ---------------- 图标（Lucide，ISC） ---------------- */
