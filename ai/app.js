@@ -5,7 +5,7 @@
 
 import { mountDocEditor, markdownEntities, documentMarkdown, documentPayloads, renderDocumentContent } from './doc-editor.js?v=20261208-fix1';
 import { exportDocument } from './doc-export.js?v=20261208-fix1';
-const APP_BUILD = '2026-12-08 安全与稳定性修复';
+const APP_BUILD = '2026-12-08-2 安全与稳定性修复';
 const DEFAULT_BACKEND = 'https://ai.coldrain-aichat.com';
 
 /* ---------------- 图标（Lucide，ISC） ---------------- */
@@ -746,6 +746,7 @@ $('#loginOk').addEventListener('click', async () => {
   try {
     const res = await fetch(base() + '/login', {
       method: 'POST', headers: { 'content-type': 'application/json' },
+      credentials: 'include',
       body: JSON.stringify({ name, pass, pinyin: $('#loginPinyin').value.trim() }),
     });
     const data = await res.json().catch(() => ({}));
