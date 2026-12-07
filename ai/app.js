@@ -5,7 +5,7 @@
 
 import { mountDocEditor, markdownEntities, documentMarkdown, documentPayloads, renderDocumentContent } from './doc-editor.js?v=20261208-fix1';
 import { exportDocument } from './doc-export.js?v=20261208-fix1';
-const APP_BUILD = '2026-12-08-4 首页产物间距微调';
+const APP_BUILD = '2026-12-08-5 项目文件夹默认收起';
 const DEFAULT_BACKEND = 'https://ai.coldrain-aichat.com';
 
 /* ---------------- 图标（Lucide，ISC） ---------------- */
@@ -1146,7 +1146,6 @@ async function loadProjects() {
   if (r.status === 401) { logout(); return; }
   if (!r.ok) return;
   state.projects = (await r.json()).projects || [];
-  for (const p of state.projects) if (state.open[p.id] === undefined) state.open[p.id] = true;
 }
 
 function isConvDirty(id) {
@@ -1838,7 +1837,7 @@ function renderSide() {
   function appendProject(p) {
     const kids = sideConvs.filter((cv) => cv.projectId === p.id && !cv.archived && matches(cv));
     if (q && !String(p.name || '').toLowerCase().includes(q) && !kids.length) return;
-    const open = state.open && state.open[p.id] !== undefined ? !!state.open[p.id] : true;
+    const open = state.open && state.open[p.id] !== undefined ? !!state.open[p.id] : (!!q && kids.length > 0);
     const row = el('button', 'prow' + (open ? ' open' : '') + (state.projectId === p.id ? ' on' : ''));
     row.type = 'button';
     row.innerHTML = '<span class="pico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>'
