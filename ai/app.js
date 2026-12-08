@@ -5,7 +5,7 @@
 
 import { mountDocEditor, markdownEntities, documentMarkdown, documentPayloads, renderDocumentContent } from './doc-editor.js?v=20261208-fix1';
 import { exportDocument } from './doc-export.js?v=20261208-fix1';
-const APP_BUILD = '2026-12-08-7 模型首页更新至 GPT-6.2 Sol / Astra';
+const APP_BUILD = '2026-12-08-8 管理员上下文与模型限制开关';
 const DEFAULT_BACKEND = 'https://ai.coldrain-aichat.com';
 
 /* ---------------- 图标（Lucide，ISC） ---------------- */
@@ -93,6 +93,28 @@ function effortsFor(model) {
   return EFFORT_ORDER.slice(1, end + 1);
 }
 
+const DEFAULT_POLICY = {
+  contextLimitEnabled: true,
+  contextBudget: 400000,
+  modelLimitEnabled: true,
+  restrictedModels: ['astra'],
+  updatedAt: 0,
+  updatedBy: '',
+};
+function normalizeClientPolicy(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const b = Number(src.contextBudget);
+  return {
+    contextLimitEnabled: src.contextLimitEnabled !== false,
+    contextBudget: Number.isFinite(b) && b > 0 ? Math.min(2000000, Math.max(16000, Math.trunc(b))) : 400000,
+    modelLimitEnabled: src.modelLimitEnabled !== false,
+    restrictedModels: Array.isArray(src.restrictedModels)
+      ? [...new Set(src.restrictedModels.map((x) => String(x || '').trim().toLowerCase()).filter(Boolean))]
+      : ['astra'],
+    updatedAt: Number(src.updatedAt) || 0,
+    updatedBy: String(src.updatedBy || ''),
+  };
+}
 const LS = {
   get token() { return localStorage.getItem('ai.token') || ''; },
   set token(v) { v ? localStorage.setItem('ai.token', v) : localStorage.removeItem('ai.token'); },
@@ -167,6 +189,10 @@ const LS = {
     try { return Object.assign(def, JSON.parse(localStorage.getItem('ai.draw') || '{}')); } catch { return def; }
   },
   set draw(v) { try { localStorage.setItem('ai.draw', JSON.stringify(v)); } catch {} },
+  get policy() {
+    try { return normalizeClientPolicy(JSON.parse(localStorage.getItem('ai.policy') || 'null')); } catch { return normalizeClientPolicy(DEFAULT_POLICY); }
+  },
+  set policy(v) { try { localStorage.setItem('ai.policy', JSON.stringify(normalizeClientPolicy(v))); } catch {} },
 };
 
 /* 本地缓存按账号分区：昵称只作显示，键里用稳定编码 */
@@ -2200,7 +2226,7 @@ const BASE_SET_TABS = [
   ['data', '数据'],
 ];
 function currentSetTabs() {
-  return LS.role === 'admin' ? BASE_SET_TABS.concat([['audit', '审计'], ['monitor', '监控']]) : BASE_SET_TABS;
+  return LS.role === 'admin' ? BASE_SET_TABS.concat([['policy', '限制开关'], ['audit', '审计'], ['monitor', '监控']]) : BASE_SET_TABS;
 }
 let monitorTimer = null;
 function stopMonitorTimer() {
@@ -2821,6 +2847,188 @@ function mountPane(key) {
         row.append(move, del);
         box.append(row);
       });
+    })();
+    return;
+  }
+  if (key === 'policy') {
+    pane.textContent = '';
+    pane.append(el('h3', null, '限制开关'));
+    pane.append(el('p', 'set-hint', '管理员可实时控制全站上下文裁剪限制与普通成员模型限制，修改后立即生效并记入审计日志。'));
+    if (!isAdmin()) {
+      pane.append(el('div', 'set-hint', '只有管理员可以修改站点限制。'));
+      return;
+    }
+    const body = el('div', 'policy-stack');
+    const meta = el('div', 'policy-meta', '正在读取当前策略…');
+    pane.append(body, meta);
+
+    let saving = false;
+    let curPolicy = LS.policy;
+
+    const applyPolicy = (p) => {
+      curPolicy = normalizeClientPolicy(p);
+      LS.policy = curPolicy;
+      updateCtx();
+      renderModels();
+      renderPolicy();
+    };
+
+    const savePatch = async (patch) => {
+      if (saving) return;
+      saving = true;
+      renderPolicy();
+      try {
+        const r = await api('/admin/policy', { method: 'PUT', body: patch });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.policy) {
+          flashHint(errText(r.status, j));
+        } else {
+          applyPolicy(j.policy);
+          flashHint('已更新限制开关');
+        }
+      } catch {
+        flashHint('保存失败，请检查网络连接');
+      } finally {
+        saving = false;
+        renderPolicy();
+      }
+    };
+
+    const mkSwitch = (checked, label, onToggle) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'policy-switch';
+      b.setAttribute('role', 'switch');
+      b.setAttribute('aria-checked', checked ? 'true' : 'false');
+      b.setAttribute('aria-label', label);
+      b.disabled = saving;
+      b.addEventListener('click', () => onToggle(!checked));
+      return b;
+    };
+
+    const renderPolicy = () => {
+      body.textContent = '';
+
+      const ctxCard = el('div', 'policy-card');
+      const ctxHead = el('div', 'policy-head');
+      const ctxText = el('div');
+      ctxText.append(
+        el('div', 'policy-title', '上下文限制'),
+        el('div', 'policy-desc', '开启后按下方 token 上限自动省略最早消息；关闭后本站不裁剪历史消息也不截断单条长文本。')
+      );
+      const ctxSw = mkSwitch(curPolicy.contextLimitEnabled, '上下文限制', (next) => {
+        savePatch({ contextLimitEnabled: next });
+      });
+      ctxSw.id = 'swContextLimit';
+      ctxHead.append(ctxText, ctxSw);
+      ctxCard.append(ctxHead);
+
+      if (curPolicy.contextLimitEnabled) {
+        const sub = el('div', 'policy-sub');
+        sub.append(el('div', 'policy-sub-label', '上下文裁剪上限（tokens，Luna 默认不裁剪）'));
+        const presets = el('div', 'set-row wrap');
+        for (const [val, lbl] of [[128000, '128K'], [200000, '200K'], [400000, '400K'], [1000000, '1M']]) {
+          const chip = el('button', 'set-chip' + (curPolicy.contextBudget === val ? ' on' : ''), lbl);
+          chip.type = 'button';
+          chip.disabled = saving;
+          chip.addEventListener('click', () => savePatch({ contextBudget: val }));
+          presets.append(chip);
+        }
+        const customRow = el('div', 'policy-input-row');
+        const inp = document.createElement('input');
+        inp.type = 'number';
+        inp.className = 'policy-input';
+        inp.id = 'policyCtxInput';
+        inp.min = '16000';
+        inp.max = '2000000';
+        inp.step = '10000';
+        inp.value = String(curPolicy.contextBudget);
+        inp.disabled = saving;
+        const applyBtn = el('button', 'set-chip', '应用上限');
+        applyBtn.type = 'button';
+        applyBtn.disabled = saving;
+        applyBtn.addEventListener('click', () => {
+          const n = Number(inp.value);
+          if (!Number.isFinite(n) || n < 16000 || n > 2000000) {
+            flashHint('上限范围 16,000 – 2,000,000');
+            return;
+          }
+          savePatch({ contextBudget: Math.trunc(n) });
+        });
+        customRow.append(inp, applyBtn);
+        sub.append(presets, customRow);
+        ctxCard.append(sub);
+      } else {
+        ctxCard.append(el('div', 'policy-note', '当前已关闭：全站所有模型均不做上下文裁剪（实际长度仅受模型自身窗口约束）。'));
+      }
+
+      const modCard = el('div', 'policy-card');
+      const modHead = el('div', 'policy-head');
+      const modText = el('div');
+      modText.append(
+        el('div', 'policy-title', '模型限制'),
+        el('div', 'policy-desc', '开启后，勾选的模型仅限高级口令与管理员可见/调用；关闭后向全站普通成员开放全部模型。')
+      );
+      const modSw = mkSwitch(curPolicy.modelLimitEnabled, '模型限制', (next) => {
+        savePatch({ modelLimitEnabled: next });
+      });
+      modSw.id = 'swModelLimit';
+      modHead.append(modText, modSw);
+      modCard.append(modHead);
+
+      if (curPolicy.modelLimitEnabled) {
+        const sub = el('div', 'policy-sub');
+        sub.append(el('div', 'policy-sub-label', '点击切换受限模型（选中 = 仅高级口令与管理员可用）'));
+        const chips = el('div', 'set-row wrap');
+        const rules = new Set(curPolicy.restrictedModels);
+        const candidates = [
+          ['astra', 'Astra 系列（全部）'],
+          ['gpt-6.2-sol', 'GPT-6.2 Sol'],
+          ['gpt-6.1-terra', 'GPT-6.1 Terra'],
+          ['gpt-6-luna', 'GPT-6 Luna'],
+          ['gpt-5.6-sol', 'GPT-5.6 Sol'],
+          ['gemini-4-neon', 'Gemini 4 Neon'],
+          ['gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
+        ];
+        for (const r of rules) {
+          if (!candidates.some(([k]) => k === r)) candidates.push([r, labelOf(r)]);
+        }
+        for (const [id, lbl] of candidates) {
+          const on = rules.has(id);
+          const chip = el('button', 'set-chip' + (on ? ' on' : ''), lbl);
+          chip.type = 'button';
+          chip.dataset.rule = id;
+          chip.disabled = saving;
+          chip.addEventListener('click', () => {
+            const next = new Set(curPolicy.restrictedModels);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            savePatch({ restrictedModels: [...next] });
+          });
+          chips.append(chip);
+        }
+        sub.append(chips);
+        if (!rules.size) {
+          sub.append(el('div', 'policy-note', '当前未勾选具体模型，普通成员暂时可使用全部模型。'));
+        }
+        modCard.append(sub);
+      } else {
+        modCard.append(el('div', 'policy-note', '当前已关闭：普通成员也可看到并使用 Astra 等全部模型。'));
+      }
+
+      body.append(ctxCard, modCard);
+      meta.textContent = curPolicy.updatedAt
+        ? '上次修改：' + (curPolicy.updatedBy || '管理员') + ' · ' + new Date(curPolicy.updatedAt).toLocaleString()
+        : '当前使用默认策略（尚未自定义修改）';
+    };
+
+    renderPolicy();
+    (async () => {
+      try {
+        const r = await api('/admin/policy');
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.policy) applyPolicy(j.policy);
+      } catch {}
     })();
     return;
   }
@@ -3787,7 +3995,13 @@ function sentMessages(cv) {
   return (cv.messages || []).slice(cut).filter(m => m.role !== 'divider' && !m.err && !m.streaming);
 }
 
-function ctxBudget(model) { return /luna/i.test(model || '') ? 0 : 400000; }
+function ctxBudget(model) {
+  const p = LS.policy;
+  if (p && p.contextLimitEnabled === false) return 0;
+  if (/luna/i.test(model || '')) return 0;
+  const b = p && Number(p.contextBudget);
+  return Number.isFinite(b) && b > 0 ? Math.trunc(b) : 400000;
+}
 
 function updateCtx() {
   const cv = current();
@@ -3815,12 +4029,21 @@ function updateCtx() {
 /* ---------------- 模型 / 强度 ---------------- */
 let modelPinned = false;   // 会话指定的模型，不要被列表自动纠正掉
 
+function isModelRestricted(id) {
+  const p = LS.policy;
+  if (!p || !p.modelLimitEnabled) return false;
+  const m = String(id || '').trim().toLowerCase();
+  if (!m) return false;
+  const list = Array.isArray(p.restrictedModels) ? p.restrictedModels : ['astra'];
+  return list.some((rule) => (rule === 'astra' ? /astra/i.test(m) : m === rule));
+}
+
 function visibleModels() {
   const allowedGems = LS.geminiModels;
   const all = LS.models
     .filter((m) => !DEAD_MODEL_RE.test(String(m)))
     .filter((m) => !isGeminiModel(m) || allowedGems.includes(m));
-  return canAstra() ? all : all.filter(m => !/astra/i.test(m));
+  return canAstra() ? all : all.filter((m) => !isModelRestricted(m));
 }
 
 /** 输入框下方那行：模型 · 努力度（点开就是模型菜单） */
@@ -3848,7 +4071,13 @@ function modelMeta(id) {
   if (/^gemini-3\.1-pro/i.test(m)) return { badge: 'Gemini', desc: '长文与多图理解稳定' };
   if (/^gemini-.*lite/i.test(m)) return { badge: 'Gemini', desc: '超轻极速，适合简单任务' };
   if (/^gemini-/i.test(m)) return { badge: 'Gemini', desc: 'Google AI Studio 模型，画图自动调 image2.6' };
-  if (/astra/i.test(m)) return { badge: canAstra() ? (LS.role === 'astra' ? 'Astra 专属' : (LS.role === 'admin' ? '管理员' : '成员')) : '受限', desc: '最强推理，适合复杂任务' };
+  if (/astra/i.test(m)) {
+    const restricted = isModelRestricted(m);
+    const badge = restricted
+      ? (canAstra() ? (LS.role === 'astra' ? 'Astra 专属' : (LS.role === 'admin' ? '管理员' : '成员')) : '受限')
+      : '';
+    return { badge, desc: '最强推理，适合复杂任务' };
+  }
   // 5.6 Sol 单独给详细说明（其余 Sol 用一句话）
   if (/gpt-5\.6-sol/i.test(m)) return { badge: '', desc: '比 6.1 Sol 回复更详细' };
   if (/sol/i.test(m)) return { badge: '', desc: '通用主力，均衡稳定' };
@@ -3976,7 +4205,7 @@ function renderModels() {
     mm.innerHTML = '<span>更多模型</span><span class="mp-right"><b>' + esc(labelOf(LS.model)) + '</b><i class="chev">›</i></span>';
   }
   const note = $('#mpNote');
-  if (note) note.textContent = canAstra() ? '模型越高越慢越贵；带图请求会自动省略推理档位。' : '高级模型需要高级口令。';
+  if (note) note.textContent = (!LS.policy.modelLimitEnabled || canAstra()) ? '模型越高越慢越贵；带图请求会自动省略推理档位。' : '部分高级模型已开启限制，需要高级口令。';
   renderAllModels();
   updateComposerMeta();
   renderEffort();
@@ -8603,6 +8832,11 @@ async function verify() {
         if (d.promptModel && isGeminiModel(d.promptModel) && !j.geminiModels.includes(d.promptModel)) {
           LS.draw = Object.assign({}, d, { promptModel: '' });
         }
+      }
+      if (j.policy && typeof j.policy === 'object') {
+        LS.policy = j.policy;
+        renderModels();
+        updateCtx();
       }
       if (typeof j.drawPromptModel === 'string' && j.drawPromptModel.trim()) {
         LS.defaultPromptModel = j.drawPromptModel.trim();

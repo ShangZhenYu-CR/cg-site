@@ -1338,3 +1338,21 @@ button,.nav-row,.kid,.proj,.chips button{transition:background var(--dur-fast) v
 .source-drop{min-height:72px;padding:12px;border:1px dashed var(--accent);border-radius:8px;background:var(--bg);color:var(--accent);cursor:pointer}
 .source-files{max-height:36vh;overflow:auto}.source-file{display:grid;grid-template-columns:74px minmax(0,1fr) auto;align-items:center;gap:8px;padding:6px 0}
 .source-file img{width:74px;height:60px;object-fit:contain}.source-file strong,.source-file small{display:block;overflow-wrap:anywhere}.source-file input{width:100%;box-sizing:border-box;margin-top:4px}
+
+.policy-stack{display:grid;gap:12px;margin-top:12px}
+.policy-card{border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:var(--panel);display:grid;gap:12px}
+.policy-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.policy-title{font-size:15px;font-weight:600;color:var(--text)}
+.policy-desc{font-size:12.5px;color:var(--faint);line-height:1.5;margin-top:3px}
+.policy-switch{position:relative;flex:0 0 auto;width:44px;height:24px;border-radius:999px;border:1px solid var(--line);background:var(--panel2);padding:0;cursor:pointer;transition:background .16s ease,border-color .16s ease}
+.policy-switch::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--bg);border:1px solid color-mix(in srgb,var(--text) 16%,transparent);box-shadow:0 1px 2px rgba(0,0,0,.18);transition:transform .16s ease,background .16s ease}
+.policy-switch[aria-checked="true"]{background:var(--accent);border-color:var(--accent)}
+.policy-switch[aria-checked="true"]::after{transform:translateX(20px);background:#fff;border-color:transparent}
+.policy-switch:disabled{opacity:.55;cursor:not-allowed}
+.policy-sub{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:10px}
+.policy-sub-label{font-size:12px;color:var(--dim)}
+.policy-input-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.policy-input{width:140px;height:32px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);padding:0 10px;font-size:13px;outline:0}
+.policy-input:focus{border-color:var(--accent)}
+.policy-note{font-size:12px;color:var(--faint);line-height:1.5}
+.policy-meta{font-size:12px;color:var(--faint);margin-top:10px}
