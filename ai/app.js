@@ -5,7 +5,7 @@
 
 import { mountDocEditor, markdownEntities, documentMarkdown, documentPayloads, renderDocumentContent } from './doc-editor.js?v=20261208-fix1';
 import { exportDocument } from './doc-export.js?v=20261208-fix1';
-const APP_BUILD = '2026-12-08-8 管理员上下文与模型限制开关';
+const APP_BUILD = '2026-12-08-9 补回设置面板样式';
 const DEFAULT_BACKEND = 'https://ai.coldrain-aichat.com';
 
 /* ---------------- 图标（Lucide，ISC） ---------------- */
