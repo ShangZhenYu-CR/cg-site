@@ -9,7 +9,7 @@
 <script>
 (()=>{try{const d=document.documentElement,t=localStorage.getItem('ai.theme')||'auto',m=(t==='light'||t==='dark')?t:(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');d.dataset.theme=m;d.style.colorScheme=m;const f=Number(localStorage.getItem('ai.font'))||16;d.style.setProperty('--ui-font',f+'px');d.style.setProperty('--ui-line',Math.round(f*1.4)+'px');const w=Number(localStorage.getItem('ai.sidew'));if(w>0){const mx=Math.min(460,Math.round(innerWidth*0.42));d.style.setProperty('--side-w',Math.max(220,Math.min(w,mx))+'px');}if(localStorage.getItem('ai.side')==='0'&&innerWidth>=900)d.classList.add('noside-boot');}catch{}})();
 </script>
-<link rel="stylesheet" href="style.css?v=202612086">
+<link rel="stylesheet" href="style.css?v=20261208762">
 <link rel="stylesheet" href="doc-editor.css?v=20261123notion2">
 <link rel="stylesheet" href="doc-layout.css?v=20261123notion2">
 <link rel="stylesheet" href="space-doc.css?v=20261123notion2">
@@ -17,8 +17,8 @@
   <script defer src="vendor/katex/katex.min.js"></script>
 <meta name="interface-font-project" content="maodou">
 <meta name="interface-font-original" content="毛豆原字体（Inter / Newsreader）">
-<link rel="stylesheet" href="interface-font.css?v=202612086">
-<script defer src="interface-font.js?v=202612086"></script>
+<link rel="stylesheet" href="interface-font.css?v=20261208762">
+<script defer src="interface-font.js?v=20261208762"></script>
 </head>
 <body>
 <div id="app">
@@ -856,6 +856,6 @@
   </div>
 </div>
 
-<script src="app.js?v=202612086" type="module"></script>
+<script src="app.js?v=20261208762" type="module"></script>
 </body>
 </html>

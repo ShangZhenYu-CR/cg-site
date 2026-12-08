@@ -5,7 +5,7 @@
 
 import { mountDocEditor, markdownEntities, documentMarkdown, documentPayloads, renderDocumentContent } from './doc-editor.js?v=20261208-fix1';
 import { exportDocument } from './doc-export.js?v=20261208-fix1';
-const APP_BUILD = '2026-12-08-6 启动零闪屏与默认新建页';
+const APP_BUILD = '2026-12-08-7 模型首页更新至 GPT-6.2 Sol / Astra';
 const DEFAULT_BACKEND = 'https://ai.coldrain-aichat.com';
 
 /* ---------------- 图标（Lucide，ISC） ---------------- */
@@ -50,7 +50,7 @@ const DEFAULT_GEMINI_MODELS = [
   'gemini-4-neon', 'gemini-4-hydrogen',
 ];
 const RECOMMENDED = [
-  'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6.1-terra', 'gpt-6-luna',
+  'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6-luna',
   'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna',
   'gemini-4-neon', 'gemini-4-hydrogen',
 ];
@@ -3863,8 +3863,8 @@ let showRetired = false;   // 已淘汰模型默认折叠
 /** 在售模型：只保留 5.6 的 Terra / Luna，其余归入已淘汰 */
 /** 首页菜单上的模型（用户指定：6 Sol 只出现在「更多模型」里） */
 const HOME_MODEL_RE = [
-  /gpt-6\.1-sol/i, /gpt-6-astra/i, /gpt-6\.1-terra/i, /gpt-6-luna/i,
-  /gpt-5\.6-sol/i,
+  /^gpt-6\.2-sol$/i, /^gpt-6\.2-astra$/i, /^gpt-6\.1-terra$/i, /^gpt-6-luna$/i,
+  /^gpt-5\.6-sol$/i,
   /^gemini-4-neon$/i, /^gemini-4-hydrogen$/i,
 ];
 /** 明确用不上的（搜索/嵌入/语音/审核类），直接不显示 */
@@ -3932,7 +3932,7 @@ function renderAllModels() {
     for (const id of gem) box.append(modelRow(id, false));
   }
   if (six.length) {
-    box.append(el('div', 'mp-sect sub', 'GPT-6 / 6.1 系列'));
+    box.append(el('div', 'mp-sect sub', 'GPT-6 / 6.1 / 6.2 系列'));
     for (const id of six) box.append(modelRow(id, false));
   }
   if (five6.length) {
